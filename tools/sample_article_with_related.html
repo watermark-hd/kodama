@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>本文コンテナ検出のテスト</title>
+</head>
+<body>
+<nav><a href="/">ホーム</a></nav>
+
+<!-- 記事本文コンテナの外側にある「おすすめ記事」ウィジェット。
+     既知のノイズ語彙(related等)には一致しない架空のclass名で、
+     本文コンテナ検出が無いと見出し一覧に混ざってしまうことを確認する。 -->
+<div class="widget-osusume">
+<h2><a href="/articles/osusume-1.html">おすすめ記事1: 全然関係ない話題</a></h2>
+<h2><a href="/articles/osusume-2.html">おすすめ記事2: これも関係ない</a></h2>
+</div>
+
+<article>
+<h1>本物の記事タイトル</h1>
+<p>これが実際の記事の最初の段落です。それなりの長さのテキストがここに入っていて、
+本文コンテナのスコアが十分にあることを確認するためのものです。もう少し文章を
+続けます。</p>
+<h2>記事内の小見出し</h2>
+<p>記事本文の続きです。ここも本文コンテナの内側にあるので、そのまま抽出される
+必要があります。</p>
+
+<div class="related-article">
+<h3><a href="/articles/related-1.html">関連記事: 本文コンテナ内の関連リンク</a></h3>
+</div>
+</article>
+
+<footer>Copyright 2026</footer>
+</body>
+</html>

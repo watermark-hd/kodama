@@ -331,16 +331,48 @@ static void PWRInsertSeparationAt(PWRWalkContext *ctx, unsigned int pos) {
  * article-header)を誤って除外してしまう恐れがあるため避け、
  * 実サイトで確認できた"gnav"のような誤検知の少ない語に絞っている。
  * BrandText/OwnedAd/SuperBanner/SideLink/in-feed-Nativeは、ITmedia等が
- * 使っているGoogle Ad Manager系の広告枠class/idで実サイトで確認した。 */
+ * 使っているGoogle Ad Manager系の広告枠class/idで実サイトで確認した。
+ * "accr"はYahoo!ニュース記事ページの本文コンテナ内に同居している
+ * 「アクセスランキング」サイドバー(id="accr"/"zcaccr")のdiv idで、
+ * 実記事HTMLで確認した。本文コンテナ検出だけでは記事本文と同じ
+ * コンテナの中にあるこの手のウィジェットを除外できないため必要。
+ * "colBoxFeedback"等/"endlink"/"RcolFeatures"もITmediaの実記事HTMLで
+ * 確認したサイドバー/関連記事系の語。ITmediaは本文自体がHTMLコメント
+ * (<!-- cmsBodyMainStart/End -->)で区切られているだけでタグに
+ * 包まれていないため本文コンテナ検出が使えず、代わりにノイズ側を
+ * 個別に除外する必要がある。endlinkは末尾の「関連記事」欄
+ * (id="endlinkConnection")、RcolFeaturesは「あなたにおすすめの記事PR」欄。
+ * colBoxFeedback/colBoxMailmag/colBoxRanking/colBoxRecruitはFeedBack/
+ * お知らせ/ランキング等の右カラムウィジェットの完全なclass名。
+ * 親の"colBox"はITmediaのトップページで417回出現するページ全体の
+ * レイアウト基盤classだと実HTMLで判明し、それだけで本文がほぼ全滅
+ * したため使えない。"nav"を避けたのと同じ理由で、必ず個別の
+ * ウィジェット名まで絞ってから追加すること。 */
 static BOOL PWRHasNavigationLikeClass(xmlNode *node) {
+    /* aria-hidden="true"は「支援技術には見せない=装飾/非本質的な要素」という
+     * ページ制作者自身の申告なので、サイト固有のclass名より汎用的で安全な
+     * 判定材料になる。Yahoo!ニュースのコメント欄読み込み中プレースホルダー
+     * (中身が「＊」だけを大量に並べたテキストで、実際に読み込まれるまでの
+     * スケルトン表示)がこの属性を持っていることを実記事HTMLで確認した。 */
+    xmlChar *ariaHidden = xmlGetProp(node, (const xmlChar *)"aria-hidden");
+    if (ariaHidden) {
+        BOOL isHidden = xmlStrcasecmp(ariaHidden, (const xmlChar *)"true") == 0;
+        xmlFree(ariaHidden);
+        if (isHidden) {
+            return YES;
+        }
+    }
+
     static const char *keywords[] = {
         "gnav", "navi", "globalnav", "global-nav", "breadcrumb", "pankuzu", "drawer", "hamburger",
         "related", "sns-share", "pagetop",
         "BrandText", "OwnedAd", "SuperBanner", "SideLink", "in-feed-Native",
         "ranking-link", "related-article", "relation-link", "recommend-media",
-        "mailmagazine", "comment-input", "CommentWidget", "p-header"
+        "mailmagazine", "comment-input", "CommentWidget", "p-header",
+        "accr", "endlink", "RcolFeatures",
+        "colBoxFeedback", "colBoxMailmag", "colBoxRanking", "colBoxRecruit"
     };
-    static const int keywordCount = 24;
+    static const int keywordCount = 31;
     static const char *attrNames[] = {"class", "id"};
     static const int attrCount = 2;
     int a, k;
@@ -385,6 +417,112 @@ static BOOL PWRHasNavigationLikeClass(xmlNode *node) {
     }
 
     return NO;
+}
+
+#pragma mark - 本文コンテナの検出(関連記事/広告と実際の記事本文を分離する)
+
+/* 要素が「記事本文を包むコンテナ」らしいと分かる目印を持っているか判定する。
+ * <article>/<main>/role="main"/itemprop="articleBody"はHTML5/schema.orgの
+ * 仕様上の意味が明確なのでそのまま使う。class/id名による推測は行わない
+ * ("entry-content"のような一見もっともらしい語をITmediaの実記事で試したところ、
+ * 本文とは無関係な広告枠<div id="ArticleText">に誤ヒットした。この広告枠は
+ * 名前とは裏腹に中身が空で、実際の本文はどの要素にも包まれずHTMLコメント
+ * <!-- cmsBodyMainStart/End -->だけで区切られている構造だった。実サイトで
+ * 確認できていない語をここに追加するのは危険なので避ける)。 */
+static BOOL PWRIsMainContentCandidate(xmlNode *node) {
+    if (xmlStrcasecmp(node->name, (const xmlChar *)"article") == 0 ||
+        xmlStrcasecmp(node->name, (const xmlChar *)"main") == 0) {
+        return YES;
+    }
+
+    xmlChar *role = xmlGetProp(node, (const xmlChar *)"role");
+    if (role) {
+        BOOL isMain = xmlStrcasecmp(role, (const xmlChar *)"main") == 0;
+        xmlFree(role);
+        if (isMain) {
+            return YES;
+        }
+    }
+
+    xmlChar *itemprop = xmlGetProp(node, (const xmlChar *)"itemprop");
+    if (itemprop) {
+        BOOL isArticleBody = strcasestr((const char *)itemprop, "articleBody") != NULL;
+        xmlFree(itemprop);
+        if (isArticleBody) {
+            return YES;
+        }
+    }
+
+    return NO;
+}
+
+typedef struct {
+    xmlNode *bestNode;
+    long bestScore;
+} PWRMainContentScan;
+
+static long PWRScanNodeForMainContent(xmlNode *node, PWRMainContentScan *scan);
+
+static long PWRScanChildrenForMainContent(xmlNode *node, PWRMainContentScan *scan) {
+    long total = 0;
+    xmlNode *child;
+    for (child = node->children; child; child = child->next) {
+        total += PWRScanNodeForMainContent(child, scan);
+    }
+    return total;
+}
+
+/* ノード配下の「本文になりうるテキスト量」を数えつつ、その途中で
+ * 本文コンテナ候補が見つかればスコア(配下のテキスト量)を記録する。
+ * 本文抽出(PWRAppendNode)と同じくnav/広告/関連記事系のクラスは
+ * ここでも素通りせず0点として除外するので、「関連記事」ウィジェットが
+ * <article>タグで囲まれていてもスコアに乗らない。1回の走査で完結する
+ * ため、候補ごとに歩き直すよりG3のような非力な機体でも軽い。 */
+static long PWRScanNodeForMainContent(xmlNode *node, PWRMainContentScan *scan) {
+    if (node->type == XML_TEXT_NODE || node->type == XML_CDATA_SECTION_NODE) {
+        return node->content ? (long)strlen((const char *)node->content) : 0;
+    }
+    if (node->type != XML_ELEMENT_NODE) {
+        return 0;
+    }
+
+    const xmlChar *name = node->name;
+    if (xmlStrcasecmp(name, (const xmlChar *)"script") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"style") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"head") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"noscript") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"nav") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"footer") == 0) {
+        return 0;
+    }
+    if (PWRHasNavigationLikeClass(node)) {
+        return 0;
+    }
+
+    long subtotal = PWRScanChildrenForMainContent(node, scan);
+    if (PWRIsMainContentCandidate(node) && subtotal > scan->bestScore) {
+        scan->bestScore = subtotal;
+        scan->bestNode = node;
+    }
+    return subtotal;
+}
+
+/* <article>等の本文コンテナのうち最もテキスト量が多いものを1つ選んで返す。
+ * ポータルサイトのトップページのように本文コンテナが存在しない
+ * (=各記事への見出しリンクの一覧そのものがページの主目的の)ページでは
+ * 何も見つからないか閾値未満になるためNULLを返し、呼び出し側は従来通り
+ * ページ全体を歩く(一覧の見出しリンクを拾う挙動を維持する)。
+ * 閾値200(バイト)は「本文と呼べる分量」の最低ラインとして経験的に置いた
+ * 値で、今後実サイトで調整する前提のもの。 */
+static xmlNode *PWRFindMainContentNode(xmlNode *bodyNode) {
+    PWRMainContentScan scan;
+    scan.bestNode = NULL;
+    scan.bestScore = 0;
+    PWRScanChildrenForMainContent(bodyNode, &scan);
+    if (scan.bestNode && scan.bestScore >= 200) {
+        return scan.bestNode;
+    }
+    return NULL;
 }
 
 static xmlNode *PWRFindNodeByName(xmlNode *node, const char *name) {
@@ -750,10 +888,14 @@ static void PWRAppendNode(xmlNode *node, PWRWalkContext *ctx) {
     ctx.imageURLs = [NSMutableArray array];
     ctx.baseURL = baseURL;
 
-    if (bodyNode) {
-        PWRAppendChildren(bodyNode, &ctx);
-    } else if (root) {
-        PWRAppendChildren(root, &ctx);
+    xmlNode *walkRoot = bodyNode ? bodyNode : root;
+    if (walkRoot) {
+        /* <article>等の本文コンテナが見つかった場合はその中だけを歩き、
+         * 関連記事/広告/コメント欄といった記事本文の外側にあるノイズを
+         * まるごと除外する。見つからなければ従来通りページ全体を歩く
+         * (ポータルサイトのトップページ等、一覧そのものが目的のページ)。 */
+        xmlNode *mainContent = PWRFindMainContentNode(walkRoot);
+        PWRAppendChildren(mainContent ? mainContent : walkRoot, &ctx);
     }
 
     /* ウィンドウタイトル表示用に<title>タグの中身も拾っておく */

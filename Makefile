@@ -12,7 +12,11 @@ RES_DIR    = $(CONTENTS)/Resources
 CC      ?= gcc
 # G4実機(Tiger)上でネイティブビルドするため、デプロイターゲット指定は不要
 # (このgcc 4.0.0はcc1objで-mmacosx-version-minを受け付けない)
-CFLAGS  = -Wall -Isrc -I/usr/include/libxml2
+# -isysrootでXcode 2.5付属の10.4uSDKを明示的に指定する。/System/Library
+# 配下のCocoa.framework/Headersシンボリックリンクが実機側で失われて
+# `Cocoa/Cocoa.h`が見つからなくなる事象を確認したため(2026-09-16)、
+# システム側を直接いじらずSDK側の正規のヘッダーを使うようにした。
+CFLAGS  = -Wall -Isrc -I/usr/include/libxml2 -isysroot /Developer/SDKs/MacOSX10.4u.sdk
 LDFLAGS = -framework Cocoa -lxml2
 
 SRC_DIR = src
