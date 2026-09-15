@@ -348,7 +348,38 @@ static void PWRInsertSeparationAt(PWRWalkContext *ctx, unsigned int pos) {
  * レイアウト基盤classだと実HTMLで判明し、それだけで本文がほぼ全滅
  * したため使えない。"nav"を避けたのと同じ理由で、必ず個別の
  * ウィジェット名まで絞ってから追加すること。 */
+/* Yahoo!トップページの冒頭を占める企業/広告系モジュールのid。
+ * class名はデザインシステム由来のハッシュ値(例: "_1nJ39BFpWaPCIWutB-olO8")
+ * で使い物にならず、id自体も"biz"/"csr"/"info"のような短い一般語なので、
+ * 他サイトでの誤検知を避けるためclass/idの部分一致ではなくid完全一致
+ * でのみ判定する。実際のYahoo!トップページで確認済み:
+ * id="biz"(「ビジネスで活用するなら」PayPay加盟店登録等)、
+ * id="csr"(「社会的な取り組み」ネット募金/LINEヤフー基金等)、
+ * id="info"(「LINEヤフーのお知らせ」中途採用告知)。 */
+static BOOL PWRHasExactNoiseId(xmlNode *node) {
+    static const char *exactIds[] = { "biz", "csr", "info" };
+    static const int exactIdCount = 3;
+    xmlChar *idVal = xmlGetProp(node, (const xmlChar *)"id");
+    if (!idVal) {
+        return NO;
+    }
+    BOOL matched = NO;
+    int i;
+    for (i = 0; i < exactIdCount; i++) {
+        if (xmlStrcasecmp(idVal, (const xmlChar *)exactIds[i]) == 0) {
+            matched = YES;
+            break;
+        }
+    }
+    xmlFree(idVal);
+    return matched;
+}
+
 static BOOL PWRHasNavigationLikeClass(xmlNode *node) {
+    if (PWRHasExactNoiseId(node)) {
+        return YES;
+    }
+
     /* aria-hidden="true"は「支援技術には見せない=装飾/非本質的な要素」という
      * ページ制作者自身の申告なので、サイト固有のclass名より汎用的で安全な
      * 判定材料になる。Yahoo!ニュースのコメント欄読み込み中プレースホルダー
