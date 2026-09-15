@@ -423,7 +423,10 @@ static BOOL PWRHasNavigationLikeClass(xmlNode *node) {
     }
 
     /* Yahoo! JAPAN独自のクリック計測属性(実サイトのHTMLで確認:
-     * _cl_vmodule:header/gnavi/fnavi/snavi/toplink/tool/related/pagetop等)。
+     * _cl_vmodule:header/gnavi/fnavi/snavi/toplink/tool/related/pagetop/
+ * rel_link等)。rel_linkは記事本文の途中に挟まる「ココがポイント」欄
+ * (本文とは別の過去記事/他社サイトへのカード型リンクが2〜3件)で、
+ * 大事な段落の間に何行分も割り込んで読みにくいとの指摘があり追加した。
      * Yahoo!のclass名はビルドのたびに変わるハッシュ値(styled-components製)
      * で全く当てにならない一方、この属性の値は意味のある固定語で、かつ
      * 記事本文側では別の語彙(detail/accr/sf等)が使われることを確認済み
@@ -435,9 +438,9 @@ static BOOL PWRHasNavigationLikeClass(xmlNode *node) {
         static const char *clKeywords[] = {
             "vmodule:header", "vmodule:gnavi", "vmodule:fnavi", "vmodule:snavi",
             "vmodule:toplink", "vmodule:tool", "vmodule:related", "vmodule:pagetop",
-            "vmodule:search", "vmodule:message"
+            "vmodule:search", "vmodule:message", "vmodule:rel_link"
         };
-        static const int clKeywordCount = 10;
+        static const int clKeywordCount = 11;
         for (k = 0; k < clKeywordCount; k++) {
             if (strcasestr((const char *)clParams, clKeywords[k])) {
                 xmlFree(clParams);
