@@ -11,6 +11,13 @@ A lightweight 3-pane web reader for PowerPC Macs (G3/G4/G5) running Mac OS X 10.
 PowerPC Mac (G3/G4/G5) 上の Mac OS X 10.4 Tiger 向け、超軽量3ペイン型Webリーダーです。
 WebKitを使わず、記事本文を構造化して読みやすく表示することに特化しています。
 
+### ダウンロード
+
+ビルド済みのアプリはこちら → **[Releasesページ](https://github.com/watermark-hd/kodama/releases/latest)**
+最新版の`Kodama-x.x.x.zip`をダウンロードして展開し、`Kodama.app`を「アプリケーション」フォルダに
+ドラッグするだけで使えます(ビルド不要)。上部の緑の「Code」ボタンの「Download ZIP」は
+ソースコードのみなので、そちらではありません。
+
 ### これは何か
 
 現代のWebページはJavaScript・広告・巨大な画像だらけで、当時のPowerPC Macでは
@@ -66,6 +73,13 @@ Xcode 2.5相当のgcc 4.0.0を前提にしています。開発は別のMac(Appl
 An ultra-lightweight 3-pane web reader for PowerPC Macs (G3/G4/G5) running Mac OS X
 10.4 Tiger. Built without WebKit, focused on turning article pages into a
 structured, readable layout.
+
+### Download
+
+Get the pre-built app here → **[Releases page](https://github.com/watermark-hd/kodama/releases/latest)**
+Download the latest `Kodama-x.x.x.zip`, unzip it, and drag `Kodama.app` into your
+Applications folder — no build required. The green "Code" button's "Download ZIP"
+above is source code only, not this.
 
 ### What is this
 
