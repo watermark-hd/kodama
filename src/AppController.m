@@ -103,6 +103,7 @@
 - (void)beginLoad:(NSURL *)url pushCurrentToHistory:(BOOL)pushCurrentToHistory;
 - (void)saveDownloadedData:(NSData *)data suggestedFilename:(NSString *)suggestedFilename;
 - (void)displayParsedPage:(PWRParsedPage *)page;
+- (void)layoutRightPaneWithWidth:(float)width;
 - (void)collapseRightPane;
 - (void)expandRightPane;
 - (void)rebuildHistoryMenu;
@@ -134,6 +135,7 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     rightPaneExpandedWidth = 260.0;
+    rightPaneMinimumWidth = 100.0;
     bookmarkBarHeight = 20.0;
     bookmarkToggleStripHeight = 13.0;
     /* 起動直後だけは開いた状態にしておき、すぐにブックマークをクリック
@@ -550,29 +552,58 @@
 }
 
 - (BOOL)splitView:(NSSplitView *)sender canCollapseSubview:(NSView *)subview {
-    return (subview == rightContainerView);
+    /* YESを返すと、右端までドラッグした時に右ペインが画面外(1e6, 1e6)へ退避され、
+     * Tigerにはコードから元に戻す公開APIが無い(画像をクリックしても出てこなくなる)。
+     * NOでも幅0まで縮められるので、折りたたみ機能自体を使わない。 */
+    return NO;
+}
+
+/* 右ペインを指定幅で配置し直す。
+ * adjustSubviewsはdelegateを呼ばず、左ペインまで比例配分で縮めてしまうため
+ * ここでは使わずframeを直接設定する。 */
+- (void)layoutRightPaneWithWidth:(float)width {
+    NSRect bounds = [splitView bounds];
+    NSRect leftFrame = [leftScrollView frame];
+    float maxLeftWidth = bounds.size.width - width - ([splitView dividerThickness] * 2.0);
+
+    /* 左ペインが広げられていて右ペインの入る余地が無い場合だけ、左を縮める */
+    if (maxLeftWidth < 0.0) {
+        maxLeftWidth = 0.0;
+    }
+    if (leftFrame.size.width > maxLeftWidth) {
+        leftFrame.size.width = maxLeftWidth;
+        [leftScrollView setFrame:leftFrame];
+    }
+
+    [rightContainerView setFrame:NSMakeRect(bounds.size.width - width, 0.0,
+                                            width, bounds.size.height)];
+    [self splitView:splitView resizeSubviewsWithOldSize:bounds.size];
+    [splitView setNeedsDisplay:YES];
 }
 
 - (void)collapseRightPane {
-    NSRect frame = [rightContainerView frame];
-    if (frame.size.width <= 0.0) {
-        return;
-    }
-    frame.size.width = 0.0;
-    [rightContainerView setFrame:frame];
-    [splitView adjustSubviews];
-    [splitView setNeedsDisplay:YES];
+    [self layoutRightPaneWithWidth:0.0];
 }
 
+/* 画像が見える幅(rightPaneMinimumWidth)で既に開いていれば、ユーザーが調整した
+ * 幅を尊重して何もしない。閉じている・狭すぎる場合は既定幅まで開く。 */
 - (void)expandRightPane {
-    NSRect frame = [rightContainerView frame];
-    if (frame.size.width >= rightPaneExpandedWidth) {
+    float minimumCenterWidth = 150.0;
+
+    if ([rightContainerView frame].size.width >= rightPaneMinimumWidth) {
         return;
     }
-    frame.size.width = rightPaneExpandedWidth;
-    [rightContainerView setFrame:frame];
-    [splitView adjustSubviews];
-    [splitView setNeedsDisplay:YES];
+
+    /* ウィンドウが狭い時は本文の幅を残すため控えめに開く。ただし最低幅は確保する */
+    float width = [splitView bounds].size.width - [leftScrollView frame].size.width
+        - ([splitView dividerThickness] * 2.0) - minimumCenterWidth;
+    if (width > rightPaneExpandedWidth) {
+        width = rightPaneExpandedWidth;
+    }
+    if (width < rightPaneMinimumWidth) {
+        width = rightPaneMinimumWidth;
+    }
+    [self layoutRightPaneWithWidth:width];
 }
 
 - (void)hideImageAction:(id)sender {

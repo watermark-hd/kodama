@@ -66,7 +66,8 @@
     NSURL *currentBaseURL;
     NSString *currentStatusKey; /* 現在表示中のステータスのローカライズキー */
 
-    float rightPaneExpandedWidth;
+    float rightPaneExpandedWidth; /* 画像クリック時に開く既定幅 */
+    float rightPaneMinimumWidth; /* 画像クリック後に最低限確保する幅 */
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note;
