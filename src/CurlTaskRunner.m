@@ -5,6 +5,7 @@
 @interface CurlTaskRunner (PWRPrivate)
 - (void)finalizeIfReady;
 - (void)parseResponseHeaders;
+- (void)fetchURL:(NSURL *)url context:(id)context extraArguments:(NSArray *)extraArguments;
 + (NSString *)bundledCurlPath;
 + (NSString *)bundledCABundlePath;
 @end
@@ -91,6 +92,25 @@
 }
 
 - (void)fetchURL:(NSURL *)url context:(id)context {
+    [self fetchURL:url context:context extraArguments:nil];
+}
+
+- (void)fetchImageURL:(NSURL *)url refererURL:(NSURL *)refererURL context:(id)context {
+    /* 画像形式を出し分けるサーバーには、Tigerで表示できる形式を優先してもらう
+     * (WebP/AVIF/SVGはTigerのNSImageでは読めない) */
+    NSMutableArray *extra = [NSMutableArray arrayWithObjects:
+        @"-H", @"Accept: image/jpeg,image/png,image/gif,*/*;q=0.1", nil];
+
+    /* 参照元が無いと画像を返さないサイトがあるため、普通のブラウザと同じく
+     * 参照元のサイト名だけ(パスは含めない)を送る */
+    if ([[refererURL host] length] > 0) {
+        [extra addObject:@"-e"];
+        [extra addObject:[NSString stringWithFormat:@"%@://%@/", [refererURL scheme], [refererURL host]]];
+    }
+    [self fetchURL:url context:context extraArguments:extra];
+}
+
+- (void)fetchURL:(NSURL *)url context:(id)context extraArguments:(NSArray *)extraArguments {
     NSString *curlPath = [CurlTaskRunner detectCurlPath];
     if (!curlPath) {
         NSString *msg = PWRL(@"curlNotFound");
@@ -138,6 +158,9 @@
         }
     }
 
+    if (extraArguments) {
+        [args addObjectsFromArray:extraArguments];
+    }
     [args addObject:[url absoluteString]];
     [task setArguments:args];
 
@@ -267,6 +290,10 @@
         return NO;
     }
     return YES;
+}
+
+- (NSString *)responseContentType {
+    return responseContentType;
 }
 
 - (NSString *)responseSuggestedFilename {

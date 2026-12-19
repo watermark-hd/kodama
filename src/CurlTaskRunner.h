@@ -52,6 +52,12 @@
 /* 非同期でURLを取得する。完了/失敗はdelegateに通知される。 */
 - (void)fetchURL:(NSURL *)url context:(id)context;
 
+/* 画像の取得用。refererURLには画像が載っているページのURLを渡す(nil可) */
+- (void)fetchImageURL:(NSURL *)url refererURL:(NSURL *)refererURL context:(id)context;
+
+/* 最終レスポンスのContent-Type(取れなかった場合はnil) */
+- (NSString *)responseContentType;
+
 /* 取得完了後(didFinishWithData:context:内)でのみ有効。
  * レスポンスがHTMLページではなくファイルダウンロードらしいかどうかを、
  * Content-Disposition: attachment / Content-Typeから判定する。

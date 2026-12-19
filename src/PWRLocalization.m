@@ -7,6 +7,10 @@ static NSString *gCurrentLanguage = nil;
 static NSDictionary *gJaStrings = nil;
 static NSDictionary *gEnStrings = nil;
 
+@interface PWRLocalization (PWRPrivate)
++ (NSString *)initialLanguage;
+@end
+
 @implementation PWRLocalization
 
 + (void)initialize {
@@ -48,6 +52,10 @@ static NSDictionary *gEnStrings = nil;
         PWRJPStr("文字を小さく"), @"textSmaller",
         PWRJPStr("標準の大きさ"), @"textDefaultSize",
         PWRJPStr("画像を隠す"), @"hideImage",
+        PWRJPStr("画像を表示できません"), @"imageError",
+        PWRJPStr("この画像の形式(%@)は、Mac OS X 10.4では表示できません。"), @"imageUnsupportedFormat",
+        PWRJPStr("サーバーから画像が返ってきませんでした。"), @"imageNotReturned",
+        PWRJPStr("画像データを読み取れませんでした。"), @"imageUnreadable",
         PWRJPStr("OK"), @"ok",
         PWRJPStr("curlを実行できません(同梱版が使用不可で、MacPorts/Tigerbrew版も見つかりません)"), @"curlNotFound",
         PWRJPStr("通信に失敗しました(curl終了コード %d)"), @"curlFailedFormat",
@@ -91,6 +99,10 @@ static NSDictionary *gEnStrings = nil;
         @"Smaller Text", @"textSmaller",
         @"Default Size", @"textDefaultSize",
         @"Hide Image", @"hideImage",
+        @"Cannot Display Image", @"imageError",
+        @"This image format (%@) is not supported on Mac OS X 10.4.", @"imageUnsupportedFormat",
+        @"The server did not return an image.", @"imageNotReturned",
+        @"The image data could not be read.", @"imageUnreadable",
         @"OK", @"ok",
         @"Cannot run curl (bundled copy unavailable and no MacPorts/Tigerbrew curl found)", @"curlNotFound",
         @"Request failed (curl exit code %d)", @"curlFailedFormat",
@@ -100,10 +112,36 @@ static NSDictionary *gEnStrings = nil;
         @"[ Show image %lu: %@ ]", @"showImageWithAlt",
         nil];
 
-    gCurrentLanguage = [@"ja" retain]; /* デフォルトは日本語 */
+    gCurrentLanguage = [[self initialLanguage] copy];
+}
+
+/* 起動時の言語を決める。ユーザーがメニューで選んだ言語があればそれを、
+ * 無ければMacの言語設定の最優先が日本語なら日本語、それ以外は英語を使う。 */
++ (NSString *)initialLanguage {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *saved = [defaults stringForKey:@"PWRLanguage"];
+    if ([saved isEqualToString:@"ja"] || [saved isEqualToString:@"en"]) {
+        return saved;
+    }
+
+    NSArray *preferred = [defaults arrayForKey:@"AppleLanguages"];
+    if ([preferred count] > 0) {
+        /* "ja"/"ja-JP"のほか、古い環境から引き継いだ"Japanese"表記もありうる */
+        NSString *first = [[[preferred objectAtIndex:0] description] lowercaseString];
+        if ([first isEqualToString:@"ja"] || [first hasPrefix:@"ja-"] ||
+            [first hasPrefix:@"ja_"] || [first isEqualToString:@"japanese"]) {
+            return @"ja";
+        }
+    }
+    return @"en";
 }
 
 + (void)setLanguage:(NSString *)langCode {
+    /* 今と同じ言語を選んだ場合も、明示的な選択として保存する */
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:langCode forKey:@"PWRLanguage"];
+    [defaults synchronize];
+
     if ([gCurrentLanguage isEqualToString:langCode]) {
         return;
     }

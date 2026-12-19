@@ -108,6 +108,7 @@
 - (void)navigateToURL:(NSURL *)url;
 - (void)beginLoad:(NSURL *)url pushCurrentToHistory:(BOOL)pushCurrentToHistory;
 - (void)saveDownloadedData:(NSData *)data suggestedFilename:(NSString *)suggestedFilename;
+- (void)showImageErrorForData:(NSData *)data contentType:(NSString *)contentType;
 - (void)displayParsedPage:(PWRParsedPage *)page;
 - (void)layoutRightPaneWithWidth:(float)width;
 - (void)collapseRightPane;
@@ -288,14 +289,17 @@
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.4" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.5" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
     NSString *creditsText = PWRJPStr(
         "PowerPC Mac (G3/G4/G5) 向け超軽量3ペインWebリーダー\n"
         "A lightweight 3-pane web reader for PowerPC Macs (G3/G4/G5)\n\n"
-        "https://github.com/watermark-hd/kodama");
+        "https://github.com/watermark-hd/kodama\n\n"
+        "サポートはありませんが、ご意見ご要望はウェブサイトからお願いします。\n"
+        "No support is provided, but feedback and requests are welcome on the website.\n"
+        "https://oldmac.policy-log.jp/");
 
     NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
     [style setAlignment:NSCenterTextAlignment];
@@ -304,7 +308,20 @@
     [creditsAttrs setObject:style forKey:NSParagraphStyleAttributeName];
     [style release];
 
-    NSAttributedString *credits = [[NSAttributedString alloc] initWithString:creditsText attributes:creditsAttrs];
+    NSMutableAttributedString *credits = [[NSMutableAttributedString alloc] initWithString:creditsText
+                                                                                  attributes:creditsAttrs];
+    /* URLはクリックすると既定のブラウザで開くリンクにする */
+    NSArray *links = [NSArray arrayWithObjects:@"https://github.com/watermark-hd/kodama",
+                                               @"https://oldmac.policy-log.jp/", nil];
+    NSEnumerator *linkEnumerator = [links objectEnumerator];
+    NSString *linkText;
+    while ((linkText = [linkEnumerator nextObject])) {
+        NSRange range = [creditsText rangeOfString:linkText];
+        [credits addAttribute:NSLinkAttributeName value:[NSURL URLWithString:linkText] range:range];
+        [credits addAttribute:NSForegroundColorAttributeName value:[NSColor blueColor] range:range];
+        [credits addAttribute:NSUnderlineStyleAttributeName
+                         value:[NSNumber numberWithInt:NSUnderlineStyleSingle] range:range];
+    }
     [options setObject:credits forKey:@"Credits"];
     [credits release];
 
@@ -1336,6 +1353,39 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     }
 }
 
+/* 取得はできたが表示できなかった画像について、理由を知らせる */
+- (void)showImageErrorForData:(NSData *)data contentType:(NSString *)contentType {
+    const char *bytes = (const char *)[data bytes];
+    unsigned length = [data length];
+    NSString *type = [contentType lowercaseString];
+    NSString *format = nil;
+    NSString *message;
+
+    /* Content-Typeは実体と違うことがあるため、先にデータの中身で判定する */
+    if (length >= 12 && memcmp(bytes, "RIFF", 4) == 0 && memcmp(bytes + 8, "WEBP", 4) == 0) {
+        format = @"WebP";
+    } else if (length >= 12 && memcmp(bytes + 4, "ftypavi", 7) == 0) {
+        format = @"AVIF";
+    } else if (type && [type rangeOfString:@"svg"].location != NSNotFound) {
+        format = @"SVG";
+    }
+
+    if (format) {
+        message = [NSString stringWithFormat:PWRL(@"imageUnsupportedFormat"), format];
+    } else if (length == 0 || [type hasPrefix:@"text/"]) {
+        message = PWRL(@"imageNotReturned");
+    } else {
+        message = PWRL(@"imageUnreadable");
+    }
+
+    NSAlert *alert = [NSAlert alertWithMessageText:PWRL(@"imageError")
+                                      defaultButton:PWRL(@"ok")
+                                    alternateButton:nil
+                                        otherButton:nil
+                         informativeTextWithFormat:@"%@", message];
+    [alert runModal];
+}
+
 #pragma mark - CurlTaskRunnerDelegate
 
 - (void)curlTaskRunner:(CurlTaskRunner *)runner didFinishWithData:(NSData *)data context:(id)context {
@@ -1344,11 +1394,14 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     if ([context isKindOfClass:[NSURL class]]) {
         /* 画像取得の完了。ページ自体は変わっていないのでウィンドウタイトルには触れない */
         NSImage *image = [[NSImage alloc] initWithData:data];
-        if (image) {
+        if (image && [[image representations] count] > 0) {
             [imageView setImage:image];
-            [image release];
             [self expandRightPane];
+        } else {
+            /* 黙って終わると、クリックが効いていないように見えるため理由を出す */
+            [self showImageErrorForData:data contentType:[runner responseContentType]];
         }
+        [image release];
         return;
     }
 
@@ -1517,7 +1570,7 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     [progressIndicator startAnimation:nil];
 
     CurlTaskRunner *runner = [[CurlTaskRunner alloc] initWithDelegate:self];
-    [runner fetchURL:imageURL context:imageURL];
+    [runner fetchImageURL:imageURL refererURL:currentBaseURL context:imageURL];
     [runner release];
     return YES;
 }

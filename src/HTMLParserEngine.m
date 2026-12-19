@@ -682,6 +682,157 @@ static void PWRAppendChildren(xmlNode *node, PWRWalkContext *ctx) {
     }
 }
 
+/* 画像のURL文字列を絶対URLにする。実際に取得できるhttp/https以外
+ * (data:の仮画像等)はnilを返す。 */
+static NSURL *PWRResolveImageURL(NSString *string, NSURL *baseURL) {
+    string = [string stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([string length] == 0) {
+        return nil;
+    }
+    NSURL *resolved = [[NSURL URLWithString:string relativeToURL:baseURL] absoluteURL];
+    if (!resolved) {
+        /* 日本語や空白がそのまま書かれているURL */
+        NSString *escaped = [string stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+        if (escaped) {
+            resolved = [[NSURL URLWithString:escaped relativeToURL:baseURL] absoluteURL];
+        }
+    }
+    NSString *scheme = [[resolved scheme] lowercaseString];
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        return resolved;
+    }
+    return nil;
+}
+
+/* 属性値を前後の空白を除いた文字列で返す。属性が無ければ空文字列 */
+static NSString *PWRAttributeString(xmlNode *node, const char *name) {
+    xmlChar *attr = xmlGetProp(node, (const xmlChar *)name);
+    if (!attr) {
+        return @"";
+    }
+    NSString *value = PWRCollapseWhitespace(PWRStringFromXmlChar(attr));
+    xmlFree(attr);
+    return [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+/* 見る内容の無い画像(余白用の透明画像・計測用の1x1・説明の無い小さなアイコン)か。
+ * 「画像Nを表示」と出てもクリックする意味が無いため、一覧から外す。
+ * 大きさが書かれていない画像は、内容がある可能性を優先して残す。 */
+static BOOL PWRIsDecorativeImage(xmlNode *node) {
+    int width = [PWRAttributeString(node, "width") intValue];
+    int height = [PWRAttributeString(node, "height") intValue];
+
+    if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) {
+        return YES;
+    }
+    if (width > 0 && width <= 32 && height > 0 && height <= 32 &&
+        [PWRAttributeString(node, "alt") length] == 0) {
+        return YES;
+    }
+
+    /* 遅延読み込みで本物のURLが別にある場合は、srcが透明画像でも残す */
+    if ([PWRAttributeString(node, "data-src") length] == 0) {
+        NSString *file = [[[[PWRAttributeString(node, "src") componentsSeparatedByString:@"?"]
+            objectAtIndex:0] lastPathComponent] lowercaseString];
+        if ([file isEqualToString:@"clear.gif"] || [file isEqualToString:@"spacer.gif"] ||
+            [file isEqualToString:@"blank.gif"] || [file isEqualToString:@"transparent.gif"] ||
+            [file isEqualToString:@"1x1.gif"]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/* 子要素を持たない枠のdata-srcが画像ファイルを指していれば、そのURLを返す */
+static NSURL *PWRImageURLForEmptyFrame(xmlNode *node, NSURL *baseURL) {
+    xmlNode *child;
+    for (child = node->children; child; child = child->next) {
+        if (child->type == XML_ELEMENT_NODE) {
+            return nil;
+        }
+    }
+    NSURL *resolved = PWRResolveImageURL(PWRAttributeString(node, "data-src"), baseURL);
+    NSString *extension = [[[resolved path] pathExtension] lowercaseString];
+    if ([extension isEqualToString:@"jpg"] || [extension isEqualToString:@"jpeg"] ||
+        [extension isEqualToString:@"png"] || [extension isEqualToString:@"gif"] ||
+        [extension isEqualToString:@"webp"]) {
+        return resolved;
+    }
+    return nil;
+}
+
+/* 本文に「[ 画像N を表示 ]」のリンクを追加する */
+static void PWRAppendImageLink(NSURL *url, NSString *alt, PWRWalkContext *ctx) {
+    [ctx->imageURLs addObject:url];
+    unsigned long index = [ctx->imageURLs count];
+
+    /* Tiger(2005年)にはApple Color Emojiフォントが存在しないため、
+     * 仕様書にある絵文字プレースホルダーは使わずASCII安全な表記にする。
+     * alt属性があればラベルに含める。天気図・避難所情報等の画像はaltが
+     * 付いていることが多く、番号だけより目的の画像を見分けやすくなる。 */
+    NSString *placeholder;
+    if ([alt length] > 30) {
+        alt = [[alt substringToIndex:30] stringByAppendingString:PWRJPStr("…")];
+    }
+    if ([alt length] > 0) {
+        placeholder = [NSString stringWithFormat:PWRL(@"showImageWithAlt"), index, alt];
+    } else {
+        placeholder = [NSString stringWithFormat:PWRL(@"showImage"), index];
+    }
+
+    PWRLinkTarget *target = [[PWRLinkTarget alloc] initWithURL:url kind:PWRLinkKindImage];
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:target forKey:NSLinkAttributeName];
+    [attrs setObject:[NSColor blueColor] forKey:NSForegroundColorAttributeName];
+    NSAttributedString *link = [[NSAttributedString alloc] initWithString:placeholder attributes:attrs];
+    [ctx->body appendAttributedString:link];
+    [link release];
+    [target release];
+}
+
+/* <img>から本物の画像URLを選ぶ。
+ * 遅延読み込みのサイト(MacRumors/FNN等)では、srcは透明な1x1画像や
+ * data:の仮画像で、本物のURLはJavaScriptが後から差し込むdata-src等に
+ * 書かれている。そのためsrcより先にそちらを見る。 */
+static NSURL *PWRImageURLForNode(xmlNodePtr node, NSURL *baseURL) {
+    static const char *names[] = {
+        "data-src", "data-original", "data-lazy-src", "data-lazy", "src", "data-srcset", "srcset"
+    };
+    unsigned int i;
+
+    /* JavaScriptが動かない環境では隠す前提の仮画像(BBC等)。直後に本物がある */
+    xmlChar *classAttr = xmlGetProp(node, (const xmlChar *)"class");
+    if (classAttr) {
+        BOOL isPlaceholder = (xmlStrstr(classAttr, (const xmlChar *)"hide-when-no-script") != NULL);
+        xmlFree(classAttr);
+        if (isPlaceholder) {
+            return nil;
+        }
+    }
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        xmlChar *attr = xmlGetProp(node, (const xmlChar *)names[i]);
+        if (!attr) {
+            continue;
+        }
+        NSString *value = PWRStringFromXmlChar(attr);
+        xmlFree(attr);
+        if (strstr(names[i], "srcset")) {
+            /* "URL 400w, URL 800w, ..." の先頭のURLだけを使う */
+            value = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            NSRange space = [value rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (space.location != NSNotFound) {
+                value = [value substringToIndex:space.location];
+            }
+        }
+        NSURL *resolved = PWRResolveImageURL(value, baseURL);
+        if (resolved) {
+            return resolved;
+        }
+    }
+    return nil;
+}
+
 static void PWRAppendNode(xmlNode *node, PWRWalkContext *ctx) {
     if (node->type == XML_TEXT_NODE || node->type == XML_CDATA_SECTION_NODE) {
         NSString *collapsed = PWRCollapseWhitespace(PWRStringFromXmlChar(node->content));
@@ -734,48 +885,25 @@ static void PWRAppendNode(xmlNode *node, PWRWalkContext *ctx) {
     }
 
     if (xmlStrcasecmp(name, (const xmlChar *)"img") == 0) {
-        xmlChar *srcAttr = xmlGetProp(node, (const xmlChar *)"src");
-        if (srcAttr) {
-            NSString *srcStr = PWRStringFromXmlChar(srcAttr);
-            xmlFree(srcAttr);
-            NSURL *resolved = [[NSURL URLWithString:srcStr relativeToURL:ctx->baseURL] absoluteURL];
+        if (!PWRIsDecorativeImage(node)) {
+            NSURL *resolved = PWRImageURLForNode(node, ctx->baseURL);
             if (resolved) {
-                [ctx->imageURLs addObject:resolved];
-                unsigned long index = [ctx->imageURLs count];
-                /* Tiger(2005年)にはApple Color Emojiフォントが存在しないため、
-                 * 仕様書にある絵文字プレースホルダーは使わずASCII安全な表記にする */
-
-                /* alt属性があればラベルに含める。天気図・避難所情報等の
-                 * 画像はaltが付いていることが多く、広告画像は空のことが
-                 * 多いため、番号だけより目的の画像を見分けやすくなる。 */
-                NSString *placeholder;
-                xmlChar *altAttr = xmlGetProp(node, (const xmlChar *)"alt");
-                NSString *altStr = altAttr ? PWRCollapseWhitespace(PWRStringFromXmlChar(altAttr)) : @"";
-                if (altAttr) {
-                    xmlFree(altAttr);
-                }
-                altStr = [altStr stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                if ([altStr length] > 30) {
-                    altStr = [[altStr substringToIndex:30] stringByAppendingString:PWRJPStr("…")];
-                }
-
-                if ([altStr length] > 0) {
-                    placeholder = [NSString stringWithFormat:PWRL(@"showImageWithAlt"), index, altStr];
-                } else {
-                    placeholder = [NSString stringWithFormat:PWRL(@"showImage"), index];
-                }
-
-                PWRLinkTarget *target = [[PWRLinkTarget alloc] initWithURL:resolved kind:PWRLinkKindImage];
-                NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
-                [attrs setObject:target forKey:NSLinkAttributeName];
-                [attrs setObject:[NSColor blueColor] forKey:NSForegroundColorAttributeName];
-                NSAttributedString *link = [[NSAttributedString alloc] initWithString:placeholder attributes:attrs];
-                [ctx->body appendAttributedString:link];
-                [link release];
-                [target release];
+                PWRAppendImageLink(resolved, PWRAttributeString(node, "alt"), ctx);
             }
         }
         return;
+    }
+
+    /* 画像をJavaScriptが後から差し込む空の枠(ITmediaの画像拡大ページ等)。
+     * <img>が無く、枠のdata-srcに画像のURL、data-altに説明が書かれている */
+    if (xmlStrcasecmp(name, (const xmlChar *)"div") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"span") == 0 ||
+        xmlStrcasecmp(name, (const xmlChar *)"figure") == 0) {
+        NSURL *resolved = PWRImageURLForEmptyFrame(node, ctx->baseURL);
+        if (resolved) {
+            PWRAppendImageLink(resolved, PWRAttributeString(node, "data-alt"), ctx);
+            return;
+        }
     }
 
     if (xmlStrcasecmp(name, (const xmlChar *)"a") == 0) {
@@ -797,9 +925,20 @@ static void PWRAppendNode(xmlNode *node, PWRWalkContext *ctx) {
          * 一覧リンクを辿れるようにするための対応) */
         if (resolved && after > before) {
             PWRLinkTarget *target = [[PWRLinkTarget alloc] initWithURL:resolved kind:PWRLinkKindPage];
-            [ctx->body addAttribute:NSLinkAttributeName value:target range:NSMakeRange(before, after - before)];
-            [ctx->body addAttribute:NSForegroundColorAttributeName value:[NSColor blueColor]
-                               range:NSMakeRange(before, after - before)];
+            /* リンクの中に画像がある場合、画像の「表示」リンクまで上書きすると
+             * 画像をクリックしても表示されず記事へ移動してしまう。既にリンクが
+             * 付いている部分は残し、それ以外の文字だけをページへのリンクにする */
+            unsigned int location = before;
+            while (location < after) {
+                NSRange range;
+                id existing = [ctx->body attribute:NSLinkAttributeName atIndex:location
+                             longestEffectiveRange:&range inRange:NSMakeRange(location, after - location)];
+                if (!existing) {
+                    [ctx->body addAttribute:NSLinkAttributeName value:target range:range];
+                    [ctx->body addAttribute:NSForegroundColorAttributeName value:[NSColor blueColor] range:range];
+                }
+                location = NSMaxRange(range);
+            }
             [target release];
         }
         return;
