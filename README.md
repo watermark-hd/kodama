@@ -32,6 +32,8 @@ WebKitを使わず、記事本文を構造化して読みやすく表示する�
   クリックした時だけ読み込む
 - 右ペイン: クリックした画像のプレビュー。普段は隠れている「隠れ3ペイン」方式
 - アドレスバー下に折りたたみ式のブックマークバー
+- 「フォント」メニューで本文の書体(ゴシック体/明朝体/丸ゴシック体)と文字サイズを変更可能
+  (⌘+ / ⌘- / ⌘0)。設定は次回起動時も保持され、青空文庫などの長い文章を読むのにも向きます
 - 日本語/英語のUI切り替え
 - ファイルダウンロード(.dmg/.zip/.pdf等)は実際のレスポンスヘッダから判定し、
   保存ダイアログで保存
@@ -96,6 +98,8 @@ the goal is to stay usable even on a 450MHz G3.
 - Right pane: a preview of whichever image you clicked. Hidden by default —
   a "hidden third pane" layout
 - A collapsible bookmark bar under the address bar
+- A Font menu for the body text: Gothic, Mincho (serif), or Round Gothic, plus text size
+  (Cmd + / Cmd - / Cmd 0). Settings are remembered — handy for long reads such as Aozora Bunko
 - Japanese/English UI switch, live at runtime
 - File downloads (.dmg/.zip/.pdf/etc.) are detected from the actual response
   headers and saved via a save dialog

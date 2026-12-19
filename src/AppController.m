@@ -96,6 +96,12 @@
 - (void)buildMenuBar;
 - (void)buildWindow;
 - (void)updateLanguageCheckmarks;
+- (NSMenuItem *)addFontMenuItemTo:(NSMenu *)menu titleKey:(NSString *)titleKey
+                            action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
+- (void)loadFontSettings;
+- (void)updateFontCheckmarks;
+- (void)showBodyText;
+- (void)fontSettingsDidChange;
 - (void)refreshLocalizedText;
 - (void)setStatus:(NSString *)text statusKey:(NSString *)key;
 - (void)loadURL:(NSURL *)url;
@@ -121,6 +127,7 @@
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [bodyFontKind release];
     [currentPage release];
     [currentBaseURL release];
     [currentStatusKey release];
@@ -144,6 +151,7 @@
     navigationHistory = [[NSMutableArray alloc] init];
     forwardHistory = [[NSMutableArray alloc] init];
     [self loadBookmarks];
+    [self loadFontSettings];
     bookmarkDeleteButtons = [[NSMutableArray alloc] init];
     bookmarkTrackingTags = [[NSMutableArray alloc] init];
 
@@ -223,6 +231,31 @@
     [editMenu release];
     [editMenuItem release];
 
+    /* フォントメニュー(本文の書体と文字サイズ) */
+    fontMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"fontMenu") action:NULL keyEquivalent:@""];
+    [menubar addItem:fontMenuItem];
+
+    NSMenu *fontMenu = [[NSMenu alloc] initWithTitle:PWRL(@"fontMenu")];
+    gothicMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"fontGothic"
+                                      action:@selector(selectFontKind:) keyEquivalent:@""];
+    [gothicMenuItem setRepresentedObject:@"gothic"];
+    minchoMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"fontMincho"
+                                      action:@selector(selectFontKind:) keyEquivalent:@""];
+    [minchoMenuItem setRepresentedObject:@"mincho"];
+    roundGothicMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"fontRoundGothic"
+                                           action:@selector(selectFontKind:) keyEquivalent:@""];
+    [roundGothicMenuItem setRepresentedObject:@"roundGothic"];
+    [fontMenu addItem:[NSMenuItem separatorItem]];
+    largerTextMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"textLarger"
+                                          action:@selector(makeTextLarger:) keyEquivalent:@"+"];
+    smallerTextMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"textSmaller"
+                                           action:@selector(makeTextSmaller:) keyEquivalent:@"-"];
+    defaultTextSizeMenuItem = [self addFontMenuItemTo:fontMenu titleKey:@"textDefaultSize"
+                                               action:@selector(resetTextSize:) keyEquivalent:@"0"];
+    [fontMenuItem setSubmenu:fontMenu];
+    [fontMenu release];
+    [self updateFontCheckmarks];
+
     /* 言語メニュー */
     languageMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"languageMenu") action:NULL keyEquivalent:@""];
     [menubar addItem:languageMenuItem];
@@ -255,7 +288,7 @@
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.2" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.4" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
@@ -305,6 +338,14 @@
     [pasteItem setTitle:PWRL(@"paste")];
     [selectAllItem setTitle:PWRL(@"selectAll")];
     [languageMenuItem setTitle:PWRL(@"languageMenu")];
+    [fontMenuItem setTitle:PWRL(@"fontMenu")];
+    [[fontMenuItem submenu] setTitle:PWRL(@"fontMenu")];
+    [gothicMenuItem setTitle:PWRL(@"fontGothic")];
+    [minchoMenuItem setTitle:PWRL(@"fontMincho")];
+    [roundGothicMenuItem setTitle:PWRL(@"fontRoundGothic")];
+    [largerTextMenuItem setTitle:PWRL(@"textLarger")];
+    [smallerTextMenuItem setTitle:PWRL(@"textSmaller")];
+    [defaultTextSizeMenuItem setTitle:PWRL(@"textDefaultSize")];
     [hideImageButton setTitle:PWRL(@"hideImage")];
     [self updateBookmarkToggleTitle];
     [self rebuildBookmarkBarButtons]; /* 削除メニューの文言を言語切り替えに追従させる */
@@ -317,6 +358,171 @@
         /* ページタイトル表示中(currentStatusKey==nil)でも、末尾のアプリ名部分は
          * 言語切り替えに追従させる */
         [window setTitle:[NSString stringWithFormat:@"%@ - %@", [currentPage pageTitle], PWRL(@"appName")]];
+    }
+}
+
+#pragma mark - 本文のフォント設定
+
+#define PWR_DEFAULT_FONT_SIZE 12.0
+
+/* 「大きく/小さく」で順に切り替わる文字サイズ */
+static const float PWRFontSizes[] = { 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0 };
+static const int PWRFontSizeCount = sizeof(PWRFontSizes) / sizeof(PWRFontSizes[0]);
+
+/* 書体名から実際のフォントを得る。該当フォントが入っていない環境では
+ * 標準のゴシック体(Helvetica+ヒラギノ角ゴの自動代替)に戻す。 */
+static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
+    NSFont *font = nil;
+    if ([kind isEqualToString:@"mincho"]) {
+        font = [NSFont fontWithName:(isHeading ? @"HiraMinPro-W6" : @"HiraMinPro-W3") size:size];
+    } else if ([kind isEqualToString:@"roundGothic"]) {
+        /* 丸ゴシックはW4しか無いため、見出しも同じ太さ(大きさだけで区別)にする */
+        font = [NSFont fontWithName:@"HiraMaruPro-W4" size:size];
+    }
+    if (!font) {
+        font = isHeading ? [NSFont boldSystemFontOfSize:size] : [NSFont fontWithName:@"Helvetica" size:size];
+    }
+    return font ? font : [NSFont userFontOfSize:size];
+}
+
+- (NSMenuItem *)addFontMenuItemTo:(NSMenu *)menu titleKey:(NSString *)titleKey
+                            action:(SEL)action keyEquivalent:(NSString *)keyEquivalent {
+    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:PWRL(titleKey) action:action keyEquivalent:keyEquivalent];
+    [item setTarget:self];
+    [menu addItem:item];
+    [item release]; /* 以後はメニューが保持する */
+    return item;
+}
+
+- (void)loadFontSettings {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *kind = [defaults stringForKey:@"PWRBodyFontKind"];
+    if (![kind isEqualToString:@"mincho"] && ![kind isEqualToString:@"roundGothic"]) {
+        kind = @"gothic";
+    }
+    [bodyFontKind release];
+    bodyFontKind = [kind copy];
+
+    bodyFontSize = [defaults floatForKey:@"PWRBodyFontSize"];
+    if (bodyFontSize < PWRFontSizes[0] || bodyFontSize > PWRFontSizes[PWRFontSizeCount - 1]) {
+        bodyFontSize = PWR_DEFAULT_FONT_SIZE; /* 未設定(0)の場合もここに来る */
+    }
+}
+
+- (void)updateFontCheckmarks {
+    NSMenuItem *items[3];
+    int i;
+    items[0] = gothicMenuItem;
+    items[1] = minchoMenuItem;
+    items[2] = roundGothicMenuItem;
+    for (i = 0; i < 3; i++) {
+        BOOL selected = [[items[i] representedObject] isEqualToString:bodyFontKind];
+        [items[i] setState:(selected ? NSOnState : NSOffState)];
+    }
+}
+
+/* 現在のページの本文に、選択中の書体と文字サイズを適用して表示する。
+ * パーサーがフォントを付けているのは見出しだけなので、フォント属性の有無で
+ * 見出しと本文を区別できる。 */
+- (void)showBodyText {
+    NSMutableAttributedString *text = [[currentPage bodyText] mutableCopy];
+    NSFont *bodyFont = PWRBodyFont(bodyFontKind, bodyFontSize, NO);
+    NSFont *headingFont = PWRBodyFont(bodyFontKind, bodyFontSize + 1.0, YES);
+    unsigned length = [text length];
+    unsigned location = 0;
+
+    [text beginEditing];
+    while (location < length) {
+        NSRange range;
+        id existing = [text attribute:NSFontAttributeName atIndex:location
+                longestEffectiveRange:&range inRange:NSMakeRange(location, length - location)];
+        [text addAttribute:NSFontAttributeName value:(existing ? headingFont : bodyFont) range:range];
+        location = NSMaxRange(range);
+    }
+    [text endEditing];
+
+    [[bodyTextView textStorage] setAttributedString:text];
+    [text release];
+}
+
+/* 設定を保存し、読んでいた位置を保ったまま本文を表示し直す */
+- (void)fontSettingsDidChange {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:bodyFontKind forKey:@"PWRBodyFontKind"];
+    [defaults setFloat:bodyFontSize forKey:@"PWRBodyFontSize"];
+    [defaults synchronize];
+    [self updateFontCheckmarks];
+
+    if (!currentPage || [[bodyTextView textStorage] length] == 0) {
+        return;
+    }
+
+    NSLayoutManager *layoutManager = [bodyTextView layoutManager];
+    NSTextContainer *container = [bodyTextView textContainer];
+    NSClipView *clipView = [centerScrollView contentView];
+    float originY = [bodyTextView textContainerOrigin].y;
+
+    /* 今いちばん上に見えている文字を覚えておく */
+    NSRect visible = [clipView bounds];
+    BOOL atTop = (visible.origin.y <= originY);
+    visible.origin.y -= originY;
+    NSRange glyphs = [layoutManager glyphRangeForBoundingRect:visible inTextContainer:container];
+    unsigned topCharacter = [layoutManager characterIndexForGlyphAtIndex:glyphs.location];
+    NSRange selection = [bodyTextView selectedRange];
+
+    [self showBodyText];
+    [bodyTextView setSelectedRange:selection];
+
+    NSPoint target = NSMakePoint(0.0, 0.0);
+    if (!atTop) {
+        /* 全文のレイアウトを済ませて本文ビューの高さを確定させてから位置を求める */
+        [layoutManager glyphRangeForTextContainer:container];
+        [bodyTextView sizeToFit];
+        glyphs = [layoutManager glyphRangeForCharacterRange:NSMakeRange(topCharacter, 1)
+                                       actualCharacterRange:NULL];
+        target.y = [layoutManager lineFragmentRectForGlyphAtIndex:glyphs.location
+                                                  effectiveRange:NULL].origin.y + originY;
+    }
+    [clipView scrollToPoint:[clipView constrainScrollPoint:target]];
+    [centerScrollView reflectScrolledClipView:clipView];
+}
+
+- (void)selectFontKind:(id)sender {
+    NSString *kind = [sender representedObject];
+    if ([kind isEqualToString:bodyFontKind]) {
+        return;
+    }
+    [bodyFontKind release];
+    bodyFontKind = [kind copy];
+    [self fontSettingsDidChange];
+}
+
+- (void)makeTextLarger:(id)sender {
+    int i;
+    for (i = 0; i < PWRFontSizeCount; i++) {
+        if (PWRFontSizes[i] > bodyFontSize) {
+            bodyFontSize = PWRFontSizes[i];
+            [self fontSettingsDidChange];
+            return;
+        }
+    }
+}
+
+- (void)makeTextSmaller:(id)sender {
+    int i;
+    for (i = PWRFontSizeCount - 1; i >= 0; i--) {
+        if (PWRFontSizes[i] < bodyFontSize) {
+            bodyFontSize = PWRFontSizes[i];
+            [self fontSettingsDidChange];
+            return;
+        }
+    }
+}
+
+- (void)resetTextSize:(id)sender {
+    if (bodyFontSize != PWR_DEFAULT_FONT_SIZE) {
+        bodyFontSize = PWR_DEFAULT_FONT_SIZE;
+        [self fontSettingsDidChange];
     }
 }
 
@@ -1226,7 +1432,7 @@
     [currentPage release];
     currentPage = [page retain];
 
-    [[bodyTextView textStorage] setAttributedString:[page bodyText]];
+    [self showBodyText];
 
     /* 見出しテーブルの選択行はreloadData後も行番号ベースで残ってしまう
      * (以前のページで選択していた行が新しいページでもたまたま有効な

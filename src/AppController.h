@@ -62,6 +62,17 @@
     NSMenuItem *japaneseMenuItem;
     NSMenuItem *englishMenuItem;
 
+    NSMenuItem *fontMenuItem;
+    NSMenuItem *gothicMenuItem;
+    NSMenuItem *minchoMenuItem;
+    NSMenuItem *roundGothicMenuItem;
+    NSMenuItem *largerTextMenuItem;
+    NSMenuItem *smallerTextMenuItem;
+    NSMenuItem *defaultTextSizeMenuItem;
+
+    NSString *bodyFontKind; /* 本文の書体("gothic"/"mincho"/"roundGothic")。NSUserDefaultsで永続化 */
+    float bodyFontSize; /* 本文の文字サイズ。同じくNSUserDefaultsで永続化 */
+
     PWRParsedPage *currentPage;
     NSURL *currentBaseURL;
     NSString *currentStatusKey; /* 現在表示中のステータスのローカライズキー */
