@@ -21,13 +21,20 @@ TIGER_SDK := /Developer/SDKs/MacOSX10.4u.sdk
 ifneq ($(wildcard $(TIGER_SDK)),)
 SYSROOT_FLAG = -isysroot $(TIGER_SDK)
 endif
-CFLAGS  = -Wall -Isrc -I/usr/include/libxml2 $(SYSROOT_FLAG)
+CFLAGS  = -Wall -Isrc -Ithird_party/libwebp/src -I/usr/include/libxml2 $(SYSROOT_FLAG)
 LDFLAGS = -framework Cocoa -lxml2
 
 SRC_DIR = src
 SOURCES = $(SRC_DIR)/main.m $(SRC_DIR)/AppController.m $(SRC_DIR)/HTMLParserEngine.m \
-          $(SRC_DIR)/CurlTaskRunner.m $(SRC_DIR)/PWRLocalization.m
+          $(SRC_DIR)/CurlTaskRunner.m $(SRC_DIR)/PWRLocalization.m \
+          $(SRC_DIR)/PWRWebPImage.m
 OBJECTS = $(SOURCES:.m=.o)
+
+# WebP画像の読み込み用(libwebpのデコーダー部分のみ。詳細はREADME.kodama.md)
+WEBP_DIR     = third_party/libwebp
+WEBP_SOURCES = $(wildcard $(WEBP_DIR)/src/dec/*.c $(WEBP_DIR)/src/demux/*.c \
+                          $(WEBP_DIR)/src/dsp/*.c $(WEBP_DIR)/src/utils/*.c)
+WEBP_OBJECTS = $(WEBP_SOURCES:.c=.o)
 
 PARSER_TEST_BIN = $(BUILD_DIR)/parse-test
 PARSER_SOURCES  = src/HTMLParserEngine.m src/PWRLocalization.m tools/parse_test.m
@@ -40,11 +47,11 @@ CURL_TEST_SOURCES = src/CurlTaskRunner.m src/PWRLocalization.m tools/curl_test.m
 all: app
 
 app: $(MACOS_DIR)/$(APP_NAME) $(CONTENTS)/Info.plist $(RES_DIR)/Kodama.icns \
-     $(RES_DIR)/curl $(RES_DIR)/cacert.pem
+     $(RES_DIR)/curl $(RES_DIR)/cacert.pem $(RES_DIR)/libwebp-LICENSE.txt
 
-$(MACOS_DIR)/$(APP_NAME): $(OBJECTS)
+$(MACOS_DIR)/$(APP_NAME): $(OBJECTS) $(WEBP_OBJECTS)
 	@mkdir -p $(MACOS_DIR)
-	$(CC) $(OBJECTS) $(LDFLAGS) -o $@
+	$(CC) $(OBJECTS) $(WEBP_OBJECTS) $(LDFLAGS) -o $@
 
 $(CONTENTS)/Info.plist: Resources/Info.plist
 	@mkdir -p $(CONTENTS)
@@ -66,6 +73,15 @@ $(RES_DIR)/cacert.pem: Resources/cacert.pem
 	@mkdir -p $(RES_DIR)
 	cp $< $@
 
+# libwebpのライセンス(BSD)は、バイナリ配布時に著作権表示の同梱を求めている
+$(RES_DIR)/libwebp-LICENSE.txt: $(WEBP_DIR)/COPYING $(WEBP_DIR)/PATENTS
+	@mkdir -p $(RES_DIR)
+	cat $(WEBP_DIR)/COPYING $(WEBP_DIR)/PATENTS > $@
+
+# 画像の展開は計算量が多いため、ここだけ最適化を有効にする
+$(WEBP_DIR)/%.o: $(WEBP_DIR)/%.c
+	$(CC) -O2 -I$(WEBP_DIR) $(SYSROOT_FLAG) -c $< -o $@
+
 %.o: %.m
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -73,7 +89,7 @@ run: app
 	open $(APP_BUNDLE)
 
 clean:
-	rm -rf $(BUILD_DIR) $(SRC_DIR)/*.o
+	rm -rf $(BUILD_DIR) $(SRC_DIR)/*.o $(WEBP_OBJECTS)
 
 # Phase 0: libxml2がTigerに標準搭載されているかの疎通確認
 check-libxml2:

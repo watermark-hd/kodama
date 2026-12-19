@@ -1,4 +1,5 @@
 #import "AppController.h"
+#import "PWRWebPImage.h"
 #import "PWRCompat.h"
 #import "PWRLocalization.h"
 
@@ -289,7 +290,7 @@
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.5" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.6" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
@@ -1362,9 +1363,7 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     NSString *message;
 
     /* Content-Typeは実体と違うことがあるため、先にデータの中身で判定する */
-    if (length >= 12 && memcmp(bytes, "RIFF", 4) == 0 && memcmp(bytes + 8, "WEBP", 4) == 0) {
-        format = @"WebP";
-    } else if (length >= 12 && memcmp(bytes + 4, "ftypavi", 7) == 0) {
+    if (length >= 12 && memcmp(bytes + 4, "ftypavi", 7) == 0) {
         format = @"AVIF";
     } else if (type && [type rangeOfString:@"svg"].location != NSNotFound) {
         format = @"SVG";
@@ -1393,7 +1392,8 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 
     if ([context isKindOfClass:[NSURL class]]) {
         /* 画像取得の完了。ページ自体は変わっていないのでウィンドウタイトルには触れない */
-        NSImage *image = [[NSImage alloc] initWithData:data];
+        NSImage *image = PWRDataIsWebP(data) ? [PWRImageFromWebPData(data) retain]
+                                             : [[NSImage alloc] initWithData:data];
         if (image && [[image representations] count] > 0) {
             [imageView setImage:image];
             [self expandRightPane];

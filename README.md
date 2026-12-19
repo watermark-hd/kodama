@@ -29,7 +29,7 @@ WebKitを使わず、記事本文を構造化して読みやすく表示する�
 - 左ペイン: 見出し(h1〜h3)の一覧。クリックで本文の該当箇所へジャンプ、
   または(見出しがリンクの場合は)別記事へ直接遷移
 - 中央ペイン: 記事本文。画像は`[ 画像N を表示 ]`というリンクに置き換わり、
-  クリックした時だけ読み込む
+  クリックした時だけ読み込む(JPEG/PNG/GIFのほか、WebPにも対応)
 - 右ペイン: クリックした画像のプレビュー。普段は隠れている「隠れ3ペイン」方式
 - アドレスバー下に折りたたみ式のブックマークバー
 - 「フォント」メニューで本文の書体(ゴシック体/明朝体/丸ゴシック体)と文字サイズを変更可能
@@ -94,7 +94,7 @@ the goal is to stay usable even on a 450MHz G3.
 - Left pane: a list of headings (h1–h3). Click to jump to that spot in the body,
   or to navigate straight to another article if the heading is itself a link
 - Center pane: the article body. Images are replaced with `[ Show image N ]`
-  links and only fetched on click
+  links and only fetched on click (JPEG, PNG, GIF, and WebP)
 - Right pane: a preview of whichever image you clicked. Hidden by default —
   a "hidden third pane" layout
 - A collapsible bookmark bar under the address bar
@@ -142,3 +142,6 @@ PowerPC machine, and build there.
 ## License / ライセンス
 
 MIT License
+
+WebP画像の表示に [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD 3-Clause、`third_party/libwebp`)を使用しています。
+WebP decoding uses [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD 3-Clause, in `third_party/libwebp`).

@@ -97,7 +97,7 @@
 
 - (void)fetchImageURL:(NSURL *)url refererURL:(NSURL *)refererURL context:(id)context {
     /* 画像形式を出し分けるサーバーには、Tigerで表示できる形式を優先してもらう
-     * (WebP/AVIF/SVGはTigerのNSImageでは読めない) */
+     * (AVIF/SVGは表示できず、WebPは同梱のlibwebpで読めるがJPEGの方が軽い) */
     NSMutableArray *extra = [NSMutableArray arrayWithObjects:
         @"-H", @"Accept: image/jpeg,image/png,image/gif,*/*;q=0.1", nil];
 
