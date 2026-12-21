@@ -67,6 +67,121 @@
 - (BOOL)pushCurrentToHistory;
 @end
 
+/* Google Newsの記事URLを調べている途中の状態(curlのcontextとして渡す) */
+@interface PWRGoogleNewsLookup : NSObject
+{
+    PWRNavigationRequest *request;
+    NSData *relayData; /* 取得済みの中継ページ。nilなら1段階目 */
+}
+- (id)initWithRequest:(PWRNavigationRequest *)aRequest;
+- (PWRNavigationRequest *)request;
+- (NSData *)relayData;
+- (void)setRelayData:(NSData *)data;
+@end
+
+@implementation PWRGoogleNewsLookup
+- (id)initWithRequest:(PWRNavigationRequest *)aRequest {
+    self = [super init];
+    if (self) {
+        request = [aRequest retain];
+    }
+    return self;
+}
+- (void)dealloc {
+    [request release];
+    [relayData release];
+    [super dealloc];
+}
+- (PWRNavigationRequest *)request { return request; }
+- (NSData *)relayData { return relayData; }
+- (void)setRelayData:(NSData *)data {
+    [relayData release];
+    relayData = [data retain];
+}
+@end
+
+/* Google Newsの記事への中継リンク(news.google.com/read/...等)か */
+static BOOL PWRIsGoogleNewsArticleURL(NSURL *url) {
+    NSString *path = [url path];
+    return [[[url host] lowercaseString] isEqualToString:@"news.google.com"] &&
+           ([path hasPrefix:@"/read/"] || [path hasPrefix:@"/articles/"] || [path hasPrefix:@"/rss/articles/"]);
+}
+
+/* HTML中の最初の name="..." の値を返す(無ければnil)。中継ページは1MBほどあり、
+ * 必要な値は末尾近くにあるため、HTMLとして解析せずバイト列を直接探す */
+static NSString *PWRFindQuotedAttribute(NSData *data, const char *name) {
+    const char *bytes = (const char *)[data bytes];
+    unsigned length = [data length];
+    unsigned nameLength = strlen(name);
+    unsigned i;
+
+    for (i = 0; i + nameLength + 2 < length; i++) {
+        if (bytes[i] == name[0] && memcmp(bytes + i, name, nameLength) == 0 &&
+            bytes[i + nameLength] == '=' && bytes[i + nameLength + 1] == '"') {
+            unsigned start = i + nameLength + 2;
+            unsigned end = start;
+            while (end < length && bytes[end] != '"' && end - start < 1024) {
+                end++;
+            }
+            if (end >= length || bytes[end] != '"') {
+                return nil;
+            }
+            return [[[NSString alloc] initWithBytes:bytes + start length:end - start
+                                           encoding:NSUTF8StringEncoding] autorelease];
+        }
+    }
+    return nil;
+}
+
+/* Googleの応答 ...[\"garturlres\",\"https://...\",1]... から記事のURLを取り出す */
+static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
+    NSString *text = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+    NSString *marker = @"garturlres\\\",\\\"";
+    NSRange start = [text rangeOfString:marker];
+    if (start.location == NSNotFound) {
+        return nil;
+    }
+    NSString *rest = [text substringFromIndex:NSMaxRange(start)];
+    NSRange end = [rest rangeOfString:@"\\\""];
+    if (end.location == NSNotFound) {
+        return nil;
+    }
+    NSString *escaped = [rest substringToIndex:end.location];
+
+    /* JSONの中のJSON文字列なので、\\u003d のような二重のエスケープを戻す */
+    NSMutableString *result = [NSMutableString string];
+    unsigned i = 0;
+    unsigned length = [escaped length];
+    while (i < length) {
+        unichar c = [escaped characterAtIndex:i];
+        if (c == '\\') {
+            while (i < length && [escaped characterAtIndex:i] == '\\') {
+                i++;
+            }
+            if (i < length && [escaped characterAtIndex:i] == 'u' && i + 5 <= length) {
+                unsigned value = 0;
+                NSScanner *scanner = [NSScanner scannerWithString:[escaped substringWithRange:NSMakeRange(i + 1, 4)]];
+                if ([scanner scanHexInt:&value]) {
+                    unichar decoded = (unichar)value;
+                    [result appendString:[NSString stringWithCharacters:&decoded length:1]];
+                    i += 5;
+                    continue;
+                }
+            }
+            continue; /* \\/ などは後ろの文字をそのまま使う */
+        }
+        [result appendString:[NSString stringWithCharacters:&c length:1]];
+        i++;
+    }
+
+    NSURL *url = [NSURL URLWithString:result];
+    NSString *scheme = [[url scheme] lowercaseString];
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        return url;
+    }
+    return nil;
+}
+
 @implementation PWRNavigationRequest
 
 - (id)initWithURL:(NSURL *)aURL pushCurrentToHistory:(BOOL)aPush {
@@ -111,6 +226,8 @@
 - (void)saveDownloadedData:(NSData *)data suggestedFilename:(NSString *)suggestedFilename;
 - (void)showImageErrorForData:(NSData *)data contentType:(NSString *)contentType;
 - (void)displayParsedPage:(PWRParsedPage *)page;
+- (void)continueGoogleNewsLookup:(PWRGoogleNewsLookup *)lookup data:(NSData *)data;
+- (void)handlePageData:(NSData *)data runner:(CurlTaskRunner *)runner request:(PWRNavigationRequest *)req;
 - (void)layoutRightPaneWithWidth:(float)width;
 - (void)collapseRightPane;
 - (void)expandRightPane;
@@ -136,8 +253,6 @@
     [navigationHistory release];
     [forwardHistory release];
     [bookmarks release];
-    [bookmarkDeleteButtons release];
-    [bookmarkTrackingTags release];
     [window release];
     [super dealloc];
 }
@@ -154,8 +269,6 @@
     forwardHistory = [[NSMutableArray alloc] init];
     [self loadBookmarks];
     [self loadFontSettings];
-    bookmarkDeleteButtons = [[NSMutableArray alloc] init];
-    bookmarkTrackingTags = [[NSMutableArray alloc] init];
 
     [self buildMenuBar];
     [self buildWindow];
@@ -290,7 +403,7 @@
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.6" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.7" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
@@ -1120,17 +1233,9 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 
 /* ブックマークバーの中身をすべて作り直す。ブックマークの追加/削除/
  * 言語切り替えの度に呼ばれる。 */
-/* ブックマーク行の中身(チップ・×ボタン・トラッキング矩形)だけを片付ける。
+/* ブックマーク行の中身(チップ)だけを片付ける。
  * 常時表示のbookmarkToggleButtonはここでは触らない。 */
 - (void)clearBookmarkChips {
-    NSEnumerator *te = [bookmarkTrackingTags objectEnumerator];
-    NSNumber *tagNum;
-    while ((tagNum = [te nextObject])) {
-        [bookmarkBarView removeTrackingRect:[tagNum intValue]];
-    }
-    [bookmarkTrackingTags removeAllObjects];
-    [bookmarkDeleteButtons removeAllObjects];
-
     NSArray *existingSubviews = [[bookmarkBarView subviews] copy];
     NSEnumerator *se = [existingSubviews objectEnumerator];
     NSView *v;
@@ -1184,7 +1289,6 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     float x = 6.0;
     float buttonH = 15.0;
     float maxChipW = 140.0;
-    float deleteButtonW = 16.0;
     float y = (bookmarkBarHeight - buttonH) / 2.0;
     int index = 0;
     NSFont *bookmarkFont = [NSFont systemFontOfSize:10.0];
@@ -1238,45 +1342,13 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
         [bookmarkBarView addSubview:b];
         [b release];
 
-        /* ×削除ボタンはマウスを乗せた時だけ、文字のすぐ右に現れる */
-        NSRect deleteFrame = NSMakeRect(x + chipW + 3.0, y - 1.0, deleteButtonW, buttonH);
-        NSButton *deleteButton = [[NSButton alloc] initWithFrame:deleteFrame];
-        [deleteButton setBezelStyle:NSSmallSquareBezelStyle];
-        [deleteButton setTitle:PWRJPStr("×")];
-        [deleteButton setTarget:self];
-        [deleteButton setAction:@selector(deleteBookmarkAction:)];
-        [deleteButton setTag:index];
-        [deleteButton setHidden:YES];
-        [bookmarkBarView addSubview:deleteButton];
-        [bookmarkDeleteButtons addObject:deleteButton];
-        [deleteButton release];
-
-        NSRect trackingFrame = NSMakeRect(x, y, chipW + 3.0 + deleteButtonW, buttonH);
-        NSTrackingRectTag tag = [bookmarkBarView addTrackingRect:trackingFrame
-                                                             owner:self
-                                                          userData:(void *)(long)index
-                                                      assumeInside:NO];
-        [bookmarkTrackingTags addObject:[NSNumber numberWithInt:tag]];
-
-        x += chipW + 3.0 + deleteButtonW + 12.0; /* 次のブックマークとの間に余白 */
+        /* 削除は右クリックのメニューで行う。以前はマウスを乗せると×ボタンを
+         * 出していたが、反応する位置がずれていて実質押せなかったため廃止した */
+        x += chipW + 18.0; /* 次のブックマークとの間に余白 */
         index++;
     }
 
     [self relayoutForBookmarkBarVisibility];
-}
-
-- (void)mouseEntered:(NSEvent *)event {
-    int index = (int)(long)[event userData];
-    if (index >= 0 && index < (int)[bookmarkDeleteButtons count]) {
-        [[bookmarkDeleteButtons objectAtIndex:index] setHidden:NO];
-    }
-}
-
-- (void)mouseExited:(NSEvent *)event {
-    int index = (int)(long)[event userData];
-    if (index >= 0 && index < (int)[bookmarkDeleteButtons count]) {
-        [[bookmarkDeleteButtons objectAtIndex:index] setHidden:YES];
-    }
 }
 
 /* 「▼ブックマーク」の帯は常時表示、展開時だけブックマーク行の分の高さを足す。
@@ -1325,7 +1397,14 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     PWRNavigationRequest *req = [[PWRNavigationRequest alloc] initWithURL:url
                                                         pushCurrentToHistory:pushCurrentToHistory];
     CurlTaskRunner *runner = [[CurlTaskRunner alloc] initWithDelegate:self];
-    [runner fetchURL:url context:req];
+    if (PWRIsGoogleNewsArticleURL(url)) {
+        /* Google Newsの記事リンクは中継ページ。まずそれを取得して記事のIDを得る */
+        PWRGoogleNewsLookup *lookup = [[PWRGoogleNewsLookup alloc] initWithRequest:req];
+        [runner fetchURL:url context:lookup];
+        [lookup release];
+    } else {
+        [runner fetchURL:url context:req];
+    }
     [runner release]; /* fetchURL内部で自己retainするのでここで手放してよい */
     [req release];
 }
@@ -1405,13 +1484,64 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
         return;
     }
 
+    if ([context isKindOfClass:[PWRGoogleNewsLookup class]]) {
+        [self continueGoogleNewsLookup:(PWRGoogleNewsLookup *)context data:data];
+        return;
+    }
+
+    [self handlePageData:data runner:runner request:(PWRNavigationRequest *)context];
+}
+
+/* Google Newsの中継ページから、記事の本当のURLを得る2段階の処理。
+ * 1. 中継ページ(/read/...)にある記事のID・時刻・署名を読み取る
+ * 2. それをGoogleのサーバーに送り、記事のURLを教えてもらう
+ * ブラウザではページ内のJavaScriptがこれを行って記事へ移動するが、コダマは
+ * JavaScriptを動かさないため同じ問い合わせを自分で行う。途中で失敗した場合は
+ * 中継ページをそのまま表示する(以前と同じ動作)。 */
+- (void)continueGoogleNewsLookup:(PWRGoogleNewsLookup *)lookup data:(NSData *)data {
+    PWRNavigationRequest *req = [lookup request];
+
+    if (![lookup relayData]) {
+        NSString *articleID = PWRFindQuotedAttribute(data, "data-n-a-id");
+        NSString *timestamp = PWRFindQuotedAttribute(data, "data-n-a-ts");
+        NSString *signature = PWRFindQuotedAttribute(data, "data-n-a-sg");
+        if ([articleID length] == 0 || [timestamp length] == 0 || [signature length] == 0) {
+            [self handlePageData:data runner:nil request:req];
+            return;
+        }
+        [lookup setRelayData:data];
+
+        NSString *inner = [NSString stringWithFormat:
+            @"[\"garturlreq\",[[\"X\",\"X\",[\"X\",\"X\"],null,null,1,1,\"US:en\",null,1,null,null,null,"
+            @"null,null,0,1],\"X\",\"X\",1,[1,1,1],1,1,null,0,0,null,0],\"%@\",%@,\"%@\"]",
+            articleID, timestamp, signature];
+        NSString *payload = [NSString stringWithFormat:@"[[[\"Fbv4je\",\"%@\",null,\"generic\"]]]",
+            [[inner componentsSeparatedByString:@"\""] componentsJoinedByString:@"\\\""]];
+
+        [progressIndicator startAnimation:nil];
+        CurlTaskRunner *runner = [[CurlTaskRunner alloc] initWithDelegate:self];
+        [runner postFormToURL:[NSURL URLWithString:@"https://news.google.com/_/DotsSplashUi/data/batchexecute"]
+                         name:@"f.req" value:payload context:lookup];
+        [runner release];
+        return;
+    }
+
+    NSURL *articleURL = PWRArticleURLFromGoogleNewsResponse(data);
+    if (articleURL) {
+        [self beginLoad:articleURL pushCurrentToHistory:[req pushCurrentToHistory]];
+    } else {
+        [self handlePageData:[lookup relayData] runner:nil request:req];
+    }
+}
+
+/* 取得したページ(HTMLページ or ファイルダウンロード)を処理する。
+ * runnerがnilの場合はダウンロード判定をせずHTMLページとして扱う */
+- (void)handlePageData:(NSData *)data runner:(CurlTaskRunner *)runner request:(PWRNavigationRequest *)req {
     /* URL取得の完了(HTMLページ or ファイルダウンロード)。
      * URLの拡張子だけでは/download/kodamaのような拡張子なしの
      * ダウンロードルートを判定できないため、実際のレスポンスヘッダ
      * (Content-Disposition/Content-Type)を見て判断する。 */
-    PWRNavigationRequest *req = (PWRNavigationRequest *)context;
-
-    if ([runner responseLooksLikeDownload]) {
+    if (runner && [runner responseLooksLikeDownload]) {
         NSString *suggestedName = [runner responseSuggestedFilename];
         if ([suggestedName length] == 0) {
             suggestedName = [[[req url] path] lastPathComponent];

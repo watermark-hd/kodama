@@ -30,8 +30,6 @@
     NSButton *bookmarkToggleButton; /* 「▼/▲ ブックマーク」。常時表示、押すと開閉する */
     BOOL bookmarkBarExpanded; /* 既定は畳んだ状態(画面の狭いG4等でメイン領域を広く保つため) */
     NSMutableArray *bookmarks; /* {"title":..., "url":...}の配列。NSUserDefaultsで永続化 */
-    NSMutableArray *bookmarkDeleteButtons; /* 各ブックマークの×ボタン(ホバー時のみ表示) */
-    NSMutableArray *bookmarkTrackingTags; /* addTrackingRect:のタグ。再構築時に確実に解除するため保持 */
     float bookmarkBarHeight; /* ブックマーク行自体の高さ(展開時) */
     float bookmarkToggleStripHeight; /* 「▼ブックマーク」行の高さ(常時) */
 

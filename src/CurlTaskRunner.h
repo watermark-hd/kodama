@@ -55,6 +55,9 @@
 /* 画像の取得用。refererURLには画像が載っているページのURLを渡す(nil可) */
 - (void)fetchImageURL:(NSURL *)url refererURL:(NSURL *)refererURL context:(id)context;
 
+/* フォームの1項目をPOSTで送る(値はcurlがURLエンコードする) */
+- (void)postFormToURL:(NSURL *)url name:(NSString *)name value:(NSString *)value context:(id)context;
+
 /* 最終レスポンスのContent-Type(取れなかった場合はnil) */
 - (NSString *)responseContentType;
 

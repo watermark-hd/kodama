@@ -110,6 +110,13 @@
     [self fetchURL:url context:context extraArguments:extra];
 }
 
+- (void)postFormToURL:(NSURL *)url name:(NSString *)name value:(NSString *)value context:(id)context {
+    NSArray *extra = [NSArray arrayWithObjects:
+        @"-H", @"Content-Type: application/x-www-form-urlencoded;charset=UTF-8",
+        @"--data-urlencode", [NSString stringWithFormat:@"%@=%@", name, value], nil];
+    [self fetchURL:url context:context extraArguments:extra];
+}
+
 - (void)fetchURL:(NSURL *)url context:(id)context extraArguments:(NSArray *)extraArguments {
     NSString *curlPath = [CurlTaskRunner detectCurlPath];
     if (!curlPath) {
