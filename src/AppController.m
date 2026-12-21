@@ -182,6 +182,34 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     return nil;
 }
 
+/* ⌘←/⌘→で戻る/進むを行うためのウィンドウ。
+ * この2つは文字入力中は「行頭/行末へ移動」というMac標準の操作なので、メニューの
+ * ショートカットにはせず、URL欄で入力中でない時だけここで横取りする。 */
+@interface PWRWindow : NSWindow
+@end
+
+@implementation PWRWindow
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    unsigned int modifiers = [event modifierFlags] &
+        (NSCommandKeyMask | NSShiftKeyMask | NSAlternateKeyMask | NSControlKeyMask);
+    NSString *keys = [event charactersIgnoringModifiers];
+
+    if ([event type] == NSKeyDown && modifiers == NSCommandKeyMask && [keys length] == 1) {
+        unichar key = [keys characterAtIndex:0];
+        id responder = [self firstResponder];
+        BOOL editingText = [responder isKindOfClass:[NSText class]] && [(NSText *)responder isFieldEditor];
+
+        if (!editingText && (key == NSLeftArrowFunctionKey || key == NSRightArrowFunctionKey)) {
+            SEL action = (key == NSLeftArrowFunctionKey) ? @selector(backAction:) : @selector(forwardAction:);
+            /* 宛先nilでレスポンダチェーンに流すと、最後にアプリのdelegate(AppController)へ届く */
+            [NSApp sendAction:action to:nil from:self];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
 @implementation PWRNavigationRequest
 
 - (id)initWithURL:(NSURL *)aURL pushCurrentToHistory:(BOOL)aPush {
@@ -346,6 +374,24 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     [editMenu release];
     [editMenuItem release];
 
+    /* 移動メニュー(戻る/進む/再読み込み/URL欄)。⌘[ ⌘]はSafariと同じ。
+     * ⌘←/⌘→はPWRWindowで扱う(文字入力中のカーソル移動と両立させるため) */
+    goMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"goMenu") action:NULL keyEquivalent:@""];
+    [menubar addItem:goMenuItem];
+
+    NSMenu *goMenu = [[NSMenu alloc] initWithTitle:PWRL(@"goMenu")];
+    goBackMenuItem = [self addFontMenuItemTo:goMenu titleKey:@"back"
+                                      action:@selector(backAction:) keyEquivalent:@"["];
+    goForwardMenuItem = [self addFontMenuItemTo:goMenu titleKey:@"forward"
+                                         action:@selector(forwardAction:) keyEquivalent:@"]"];
+    [goMenu addItem:[NSMenuItem separatorItem]];
+    reloadMenuItem = [self addFontMenuItemTo:goMenu titleKey:@"reload"
+                                      action:@selector(reloadAction:) keyEquivalent:@"r"];
+    openLocationMenuItem = [self addFontMenuItemTo:goMenu titleKey:@"openLocation"
+                                            action:@selector(openLocationAction:) keyEquivalent:@"l"];
+    [goMenuItem setSubmenu:goMenu];
+    [goMenu release];
+
     /* フォントメニュー(本文の書体と文字サイズ) */
     fontMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"fontMenu") action:NULL keyEquivalent:@""];
     [menubar addItem:fontMenuItem];
@@ -403,7 +449,7 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.7" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.8" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
@@ -469,6 +515,12 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     [pasteItem setTitle:PWRL(@"paste")];
     [selectAllItem setTitle:PWRL(@"selectAll")];
     [languageMenuItem setTitle:PWRL(@"languageMenu")];
+    [goMenuItem setTitle:PWRL(@"goMenu")];
+    [[goMenuItem submenu] setTitle:PWRL(@"goMenu")];
+    [goBackMenuItem setTitle:PWRL(@"back")];
+    [goForwardMenuItem setTitle:PWRL(@"forward")];
+    [reloadMenuItem setTitle:PWRL(@"reload")];
+    [openLocationMenuItem setTitle:PWRL(@"openLocation")];
     [fontMenuItem setTitle:PWRL(@"fontMenu")];
     [[fontMenuItem submenu] setTitle:PWRL(@"fontMenu")];
     [gothicMenuItem setTitle:PWRL(@"fontGothic")];
@@ -663,7 +715,7 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     NSRect windowFrame = NSMakeRect(80.0, 80.0, 900.0, 600.0);
     unsigned int styleMask = NSTitledWindowMask | NSClosableWindowMask |
                               NSMiniaturizableWindowMask | NSResizableWindowMask;
-    window = [[NSWindow alloc] initWithContentRect:windowFrame
+    window = [[PWRWindow alloc] initWithContentRect:windowFrame
                                           styleMask:styleMask
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
@@ -1009,6 +1061,35 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
      * (beginLoad:pushCurrentToHistory:参照)。ダウンロードだった場合に
      * 現在表示中のページの履歴状態を誤って書き換えないようにするため。 */
     [self beginLoad:url pushCurrentToHistory:YES];
+}
+
+/* 移動メニューの項目は、その操作ができる時だけ選べるようにする */
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    SEL action = [item action];
+    if (action == @selector(backAction:)) {
+        return [navigationHistory count] > 0;
+    }
+    if (action == @selector(forwardAction:)) {
+        return [forwardHistory count] > 0;
+    }
+    if (action == @selector(reloadAction:)) {
+        return currentBaseURL != nil;
+    }
+    return YES;
+}
+
+/* 今のページを読み込み直す(履歴は変えない) */
+- (void)reloadAction:(id)sender {
+    if (currentBaseURL) {
+        [self loadURL:currentBaseURL];
+    }
+}
+
+/* URL欄に移って全体を選択し、すぐ新しいURLや検索語を打てるようにする */
+- (void)openLocationAction:(id)sender {
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:urlField];
+    [urlField selectText:nil];
 }
 
 - (void)backAction:(id)sender {
@@ -1396,6 +1477,9 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 
     PWRNavigationRequest *req = [[PWRNavigationRequest alloc] initWithURL:url
                                                         pushCurrentToHistory:pushCurrentToHistory];
+    /* 戻る/進むのキーを続けて押した時などに、前に頼んだページの結果が後から
+     * 届いて表示を上書きしないよう、最後に頼んだものだけを受け付ける */
+    latestPageRequest = req;
     CurlTaskRunner *runner = [[CurlTaskRunner alloc] initWithDelegate:self];
     if (PWRIsGoogleNewsArticleURL(url)) {
         /* Google Newsの記事リンクは中継ページ。まずそれを取得して記事のIDを得る */
@@ -1500,6 +1584,9 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
  * 中継ページをそのまま表示する(以前と同じ動作)。 */
 - (void)continueGoogleNewsLookup:(PWRGoogleNewsLookup *)lookup data:(NSData *)data {
     PWRNavigationRequest *req = [lookup request];
+    if (req != latestPageRequest) {
+        return; /* もっと新しい読み込みが始まっている */
+    }
 
     if (![lookup relayData]) {
         NSString *articleID = PWRFindQuotedAttribute(data, "data-n-a-id");
@@ -1537,6 +1624,10 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 /* 取得したページ(HTMLページ or ファイルダウンロード)を処理する。
  * runnerがnilの場合はダウンロード判定をせずHTMLページとして扱う */
 - (void)handlePageData:(NSData *)data runner:(CurlTaskRunner *)runner request:(PWRNavigationRequest *)req {
+    if (req != latestPageRequest) {
+        return; /* もっと新しい読み込みが始まっている */
+    }
+    latestPageRequest = nil;
     /* URL取得の完了(HTMLページ or ファイルダウンロード)。
      * URLの拡張子だけでは/download/kodamaのような拡張子なしの
      * ダウンロードルートを判定できないため、実際のレスポンスヘッダ

@@ -60,6 +60,13 @@
     NSMenuItem *japaneseMenuItem;
     NSMenuItem *englishMenuItem;
 
+    NSMenuItem *goMenuItem;
+    NSMenuItem *goBackMenuItem;
+    NSMenuItem *goForwardMenuItem;
+    NSMenuItem *reloadMenuItem;
+    NSMenuItem *openLocationMenuItem;
+    id latestPageRequest; /* 最後に読み込みを始めたページ。これ以外の結果は捨てる(retainしない) */
+
     NSMenuItem *fontMenuItem;
     NSMenuItem *gothicMenuItem;
     NSMenuItem *minchoMenuItem;
