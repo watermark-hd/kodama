@@ -240,6 +240,9 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
 - (void)buildMenuBar;
 - (void)buildWindow;
 - (void)updateLanguageCheckmarks;
+- (void)updateCurlMenu;
+- (void)hideDownloadProgress;
+- (void)layoutDownloadProgress;
 - (NSMenuItem *)addFontMenuItemTo:(NSMenu *)menu titleKey:(NSString *)titleKey
                             action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
 - (void)loadFontSettings;
@@ -331,6 +334,27 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     aboutMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"about") action:@selector(aboutAction:) keyEquivalent:@""];
     [aboutMenuItem setTarget:self];
     [appMenu addItem:aboutMenuItem];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+
+    /* 使うcurlを選ぶサブメニュー。普段は同梱版のままで良いが、
+     * MacPorts等で自分で更新しているcurlを使いたい人向け */
+    curlMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"curlMenu") action:NULL keyEquivalent:@""];
+    [appMenu addItem:curlMenuItem];
+    NSMenu *curlMenu = [[NSMenu alloc] initWithTitle:PWRL(@"curlMenu")];
+    useBundledCurlMenuItem = [self addFontMenuItemTo:curlMenu titleKey:@"curlUseBundled"
+                                              action:@selector(useBundledCurlAction:) keyEquivalent:@""];
+    chooseCurlMenuItem = [self addFontMenuItemTo:curlMenu titleKey:@"curlChooseOther"
+                                          action:@selector(chooseCurlAction:) keyEquivalent:@""];
+    [curlMenu addItem:[NSMenuItem separatorItem]];
+    /* 今使っているcurlの表示用(押せない項目) */
+    curlInUseMenuItem = [self addFontMenuItemTo:curlMenu titleKey:@"curlBuiltIn"
+                                         action:NULL keyEquivalent:@""];
+    [curlInUseMenuItem setEnabled:NO];
+    [curlMenuItem setSubmenu:curlMenu];
+    [curlMenu release];
+    [curlMenuItem release];
+    [self updateCurlMenu];
+
     [appMenu addItem:[NSMenuItem separatorItem]];
     quitMenuItem = [[NSMenuItem alloc] initWithTitle:PWRL(@"quit") action:@selector(terminate:) keyEquivalent:@"q"];
     [quitMenuItem setTarget:NSApp];
@@ -446,10 +470,82 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     [englishMenuItem setState:(isJapanese ? NSOffState : NSOnState)];
 }
 
+#pragma mark - curlの選択
+
+/* チェックマークと「使用中」の表示を、実際に使われるcurlに合わせる
+ * (選んだcurlが消された場合などは同梱版に戻っているため) */
+- (void)updateCurlMenu {
+    NSString *path = [CurlTaskRunner detectCurlPath];
+    BOOL bundled = [CurlTaskRunner isBundledCurlPath:path];
+    [useBundledCurlMenuItem setState:(bundled ? NSOnState : NSOffState)];
+    [chooseCurlMenuItem setState:((path && !bundled) ? NSOnState : NSOffState)];
+
+    NSString *shown = bundled ? PWRL(@"curlBuiltIn") : (path ? path : @"-");
+    [curlInUseMenuItem setTitle:[NSString stringWithFormat:PWRL(@"curlInUse"), shown]];
+    [curlMenuItem setTitle:PWRL(@"curlMenu")];
+    [[curlMenuItem submenu] setTitle:PWRL(@"curlMenu")];
+    [useBundledCurlMenuItem setTitle:PWRL(@"curlUseBundled")];
+    [chooseCurlMenuItem setTitle:PWRL(@"curlChooseOther")];
+}
+
+- (void)useBundledCurlAction:(id)sender {
+    [CurlTaskRunner setUserCurlPath:nil];
+    [self updateCurlMenu];
+}
+
+- (void)chooseCurlAction:(id)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    [panel setCanChooseFiles:YES];
+    [panel setCanChooseDirectories:NO];
+    [panel setAllowsMultipleSelection:NO];
+    [panel setResolvesAliases:YES];
+    [panel setTreatsFilePackagesAsDirectories:YES];
+    [panel setTitle:PWRL(@"curlChooseOther")];
+    [panel setMessage:PWRL(@"curlChooseMessage")];
+
+    /* /optや/usrはFinderでは見えないので、よくある置き場所から開く */
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *startDir = @"/usr/bin";
+    NSString *current = [CurlTaskRunner userCurlPath];
+    if (current) {
+        startDir = [current stringByDeletingLastPathComponent];
+    } else if ([fm fileExistsAtPath:@"/opt/local/bin"]) {
+        startDir = @"/opt/local/bin";
+    } else if ([fm fileExistsAtPath:@"/usr/local/bin"]) {
+        startDir = @"/usr/local/bin";
+    }
+
+    if ([panel runModalForDirectory:startDir file:nil types:nil] != NSOKButton) {
+        return;
+    }
+    NSString *path = [[panel filenames] objectAtIndex:0];
+
+    NSString *version = [CurlTaskRunner versionLineOfCurlAtPath:path];
+    NSAlert *alert = [[NSAlert alloc] init];
+    [alert addButtonWithTitle:PWRL(@"ok")];
+    if (!version) {
+        /* curlとして動かないものは保存しない(今の設定のまま) */
+        [alert setAlertStyle:NSWarningAlertStyle];
+        [alert setMessageText:PWRL(@"curlInvalidTitle")];
+        [alert setInformativeText:[NSString stringWithFormat:PWRL(@"curlInvalidFormat"), path]];
+    } else {
+        if ([CurlTaskRunner isBundledCurlPath:path]) {
+            [CurlTaskRunner setUserCurlPath:nil];
+        } else {
+            [CurlTaskRunner setUserCurlPath:path];
+        }
+        [self updateCurlMenu];
+        [alert setMessageText:PWRL(@"curlSelectedTitle")];
+        [alert setInformativeText:[NSString stringWithFormat:@"%@\n\n%@", path, version]];
+    }
+    [alert runModal];
+    [alert release];
+}
+
 - (void)aboutAction:(id)sender {
     NSMutableDictionary *options = [NSMutableDictionary dictionary];
     [options setObject:PWRJPStr("コダマ (Kodama)") forKey:@"ApplicationName"];
-    [options setObject:@"0.2.8" forKey:@"ApplicationVersion"];
+    [options setObject:@"0.2.9" forKey:@"ApplicationVersion"];
 
     /* PPC Mac利用者は国内より海外の方が多いと見込み、Aboutパネルの説明文は
      * 常に日英併記にする(UI言語設定とは独立) */
@@ -507,6 +603,7 @@ static NSURL *PWRArticleURLFromGoogleNewsResponse(NSData *data) {
     [[headingColumn headerCell] setStringValue:PWRL(@"headings")];
     [aboutMenuItem setTitle:PWRL(@"about")];
     [quitMenuItem setTitle:PWRL(@"quit")];
+    [self updateCurlMenu];
     [editMenuItem setTitle:PWRL(@"editMenu")];
     [undoItem setTitle:PWRL(@"undo")];
     [redoItem setTitle:PWRL(@"redo")];
@@ -769,6 +866,7 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     [urlField setAction:@selector(openAction:)];
     [topBarView addSubview:urlField];
 
+
     NSRect addBookmarkFrame = NSMakeRect(NSMaxX(urlFieldFrame) + 8.0, 5.0, addBookmarkWidth, 26.0);
     addBookmarkButton = [[NSButton alloc] initWithFrame:addBookmarkFrame];
     [addBookmarkButton setAutoresizingMask:NSViewMinXMargin];
@@ -815,6 +913,29 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     [bookmarkBarView addSubview:bookmarkToggleButton];
     [bookmarkToggleButton release];
     [self updateBookmarkToggleTitle];
+
+    /* ダウンロードの進み具合。帯(トグルボタン)の子として置き、普段は隠す。
+     * 位置は表示のたびにウィンドウ幅から決める(layoutDownloadProgress) */
+    downloadLabel = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    [downloadLabel setEditable:NO];
+    [downloadLabel setSelectable:NO];
+    [downloadLabel setBezeled:NO];
+    [downloadLabel setDrawsBackground:NO];
+    [downloadLabel setAlignment:NSRightTextAlignment];
+    [downloadLabel setFont:[NSFont systemFontOfSize:9.0]];
+    [downloadLabel setTextColor:[NSColor grayColor]];
+    [downloadLabel setHidden:YES];
+    [bookmarkToggleButton addSubview:downloadLabel];
+    [downloadLabel release];
+
+    downloadBar = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
+    [downloadBar setStyle:NSProgressIndicatorBarStyle];
+    [downloadBar setControlSize:NSSmallControlSize];
+    [downloadBar setIndeterminate:NO];
+    [downloadBar setMinValue:0.0];
+    [downloadBar setHidden:YES];
+    [bookmarkToggleButton addSubview:downloadBar];
+    [downloadBar release];
 
     [bookmarkBarView release];
 
@@ -1074,6 +1195,11 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
     }
     if (action == @selector(reloadAction:)) {
         return currentBaseURL != nil;
+    }
+    if (action == @selector(useBundledCurlAction:)) {
+        /* メニューを開くたびに表示を最新にする(選んだcurlが消された場合など) */
+        [self updateCurlMenu];
+        return YES;
     }
     return YES;
 }
@@ -1474,6 +1600,8 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 - (void)beginLoad:(NSURL *)url pushCurrentToHistory:(BOOL)pushCurrentToHistory {
     [self setStatus:PWRL(@"loading") statusKey:@"loading"];
     [progressIndicator startAnimation:nil];
+    /* 前のダウンロードの表示が残っていれば消す(新しい読み込みが優先) */
+    [self hideDownloadProgress];
 
     PWRNavigationRequest *req = [[PWRNavigationRequest alloc] initWithURL:url
                                                         pushCurrentToHistory:pushCurrentToHistory];
@@ -1494,6 +1622,67 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 }
 
 #pragma mark - ファイルダウンロード
+
+/* バイト数を「12.0 MB」「850 KB」のような短い表記にする */
+static NSString *PWRFormatBytes(long long bytes) {
+    if (bytes >= 1024 * 1024) {
+        return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+    }
+    return [NSString stringWithFormat:@"%d KB", (int)((bytes + 1023) / 1024)];
+}
+
+/* CurlTaskRunnerから、ダウンロードと分かったレスポンスについてだけ届く */
+- (void)curlTaskRunner:(CurlTaskRunner *)runner receivedBytes:(long long)received
+         expectedBytes:(long long)expected context:(id)context {
+    if (context != latestPageRequest) {
+        return; /* 画像の取得や、もう待っていない古い読み込み */
+    }
+
+    NSString *amount;
+    if (expected > 0) {
+        int percent = (int)(received * 100 / expected);
+        if (percent > 100) {
+            percent = 100;
+        }
+        amount = [NSString stringWithFormat:@"%@ / %@", PWRFormatBytes(received), PWRFormatBytes(expected)];
+        [self setStatus:[NSString stringWithFormat:PWRL(@"downloadingPercent"), percent] statusKey:nil];
+        [downloadBar setMaxValue:(double)expected];
+        [downloadBar setDoubleValue:(double)received];
+    } else {
+        /* 大きさが分からない場合は動くバーは使わず(G3では描画が重い)、量だけ出す */
+        amount = PWRFormatBytes(received);
+        [self setStatus:PWRL(@"downloading") statusKey:nil];
+    }
+
+    [downloadLabel setStringValue:amount];
+    [self layoutDownloadProgress]; /* 途中でウィンドウ幅が変わっても追従する */
+    if (!downloadProgressShown) {
+        downloadProgressShown = YES;
+        [downloadLabel setHidden:NO];
+    }
+    [downloadBar setHidden:(expected <= 0)];
+}
+
+/* 「▼ブックマーク」の帯の右側1/3に、「7.3 MB / 12.0 MB」とバーを並べる */
+- (void)layoutDownloadProgress {
+    NSRect strip = [bookmarkToggleButton bounds];
+    float labelW = 110.0;
+    float right = strip.size.width - 8.0;
+    float left = strip.size.width * 2.0 / 3.0;
+    [downloadLabel setFrame:NSMakeRect(left, 0.0, labelW, strip.size.height)];
+    [downloadBar setFrame:NSMakeRect(left + labelW + 6.0, 1.0,
+                                     right - (left + labelW + 6.0), strip.size.height - 2.0)];
+}
+
+- (void)hideDownloadProgress {
+    if (!downloadProgressShown) {
+        return;
+    }
+    downloadProgressShown = NO;
+    [downloadBar setHidden:YES];
+    [downloadLabel setHidden:YES];
+    [bookmarkToggleButton setNeedsDisplay:YES];
+}
 
 /* 取得済みのバイナリデータを、保存パネルで選んだ場所にそのまま書き出す。 */
 - (void)saveDownloadedData:(NSData *)data suggestedFilename:(NSString *)suggestedFilename {
@@ -1628,20 +1817,22 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
         return; /* もっと新しい読み込みが始まっている */
     }
     latestPageRequest = nil;
+    [self hideDownloadProgress];
     /* URL取得の完了(HTMLページ or ファイルダウンロード)。
      * URLの拡張子だけでは/download/kodamaのような拡張子なしの
      * ダウンロードルートを判定できないため、実際のレスポンスヘッダ
      * (Content-Disposition/Content-Type)を見て判断する。 */
-    if (runner && [runner responseLooksLikeDownload]) {
+    if (runner && [runner responseLooksLikeDownloadForData:data]) {
         NSString *suggestedName = [runner responseSuggestedFilename];
         if ([suggestedName length] == 0) {
             suggestedName = [[[req url] path] lastPathComponent];
         }
         /* 現在のページ状態(履歴・URL欄・本文)には一切触れない。
          * loading表示にしていたステータスだけを元に戻す。 */
-        if (currentStatusKey) {
-            [self setStatus:PWRL(currentStatusKey) statusKey:currentStatusKey];
-        } else if ([[currentPage pageTitle] length] > 0) {
+        /* (読み込み開始時の「読み込み中...」やダウンロード中の表示は残さない) */
+        if ([[currentPage pageTitle] length] > 0) {
+            [currentStatusKey release];
+            currentStatusKey = nil;
             [window setTitle:[NSString stringWithFormat:@"%@ - %@", [currentPage pageTitle], PWRL(@"appName")]];
         } else {
             [self setStatus:PWRL(@"ready") statusKey:@"ready"];
@@ -1679,6 +1870,9 @@ static NSFont *PWRBodyFont(NSString *kind, float size, BOOL isHeading) {
 
 - (void)curlTaskRunner:(CurlTaskRunner *)runner didFailWithError:(NSString *)message context:(id)context {
     [progressIndicator stopAnimation:nil];
+    if (context == latestPageRequest) {
+        [self hideDownloadProgress];
+    }
     [self setStatus:message statusKey:nil];
 
     NSAlert *alert = [NSAlert alertWithMessageText:PWRL(@"networkError")

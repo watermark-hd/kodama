@@ -49,6 +49,16 @@
 
     NSMenuItem *aboutMenuItem;
     NSMenuItem *quitMenuItem;
+    /* curlの選択(アプリケーションメニュー内のサブメニュー) */
+    NSMenuItem *curlMenuItem;
+    NSMenuItem *useBundledCurlMenuItem;
+    NSMenuItem *chooseCurlMenuItem;
+    NSMenuItem *curlInUseMenuItem;
+
+    /* ダウンロード中だけ「▼ブックマーク」の帯の右側に出す進み具合の表示 */
+    NSProgressIndicator *downloadBar;
+    NSTextField *downloadLabel;
+    BOOL downloadProgressShown;
     NSMenuItem *editMenuItem;
     NSMenuItem *undoItem;
     NSMenuItem *redoItem;

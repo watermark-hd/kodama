@@ -22,6 +22,14 @@
 - (void)curlTaskRunner:(CurlTaskRunner *)runner didFailWithError:(NSString *)message context:(id)context;
 @end
 
+/* 任意で実装する通知。レスポンスがファイルのダウンロードだと分かった場合だけ、
+ * 受信中に0.25秒に1回まで呼ばれる。expectedはサーバーが大きさを
+ * 知らせてこない場合は-1。 */
+@interface NSObject (CurlTaskRunnerProgress)
+- (void)curlTaskRunner:(CurlTaskRunner *)runner receivedBytes:(long long)received
+         expectedBytes:(long long)expected context:(id)context;
+@end
+
 @interface CurlTaskRunner : NSObject
 {
     id<CurlTaskRunnerDelegate> delegate;
@@ -37,15 +45,38 @@
     NSString *responseContentType;
     NSString *responseSuggestedFilename;
     BOOL responseIsAttachment;
+
+    /* ダウンロードの進み具合の通知用 */
+    long long expectedContentLength; /* Content-Length。不明なら-1 */
+    int progressState;               /* 0=未判定 1=ダウンロード 2=ページ(通知しない) */
+    NSTimeInterval lastProgressTime;
 }
 
+/* ユーザーが選んだcurlのパスを保存するNSUserDefaultsのキー */
+extern NSString * const PWRCurlPathKey;
+
 /* 使えるcurlバイナリのパスを探す。優先順位は
- *   1. アプリ同梱版(Contents/Resources/curl、LibreSSL静的リンク)
- *   2. /opt/local/bin/curl (MacPorts)
- *   3. /usr/local/bin/curl (Tigerbrew/手動)
- *   4. Tigerbrewのportable-curl
+ *   1. ユーザーがメニューで選んだcurl(実行できる場合のみ)
+ *   2. アプリ同梱版(Contents/Resources/curl、LibreSSL静的リンク)
+ *   3. /opt/local/bin/curl (MacPorts)
+ *   4. /usr/local/bin/curl (Tigerbrew/手動)
+ *   5. Tigerbrewのportable-curl
  * 見つからなければnilを返す(通常は同梱版があるので発生しない)。 */
 + (NSString *)detectCurlPath;
+
+/* ユーザーが選んだcurlのパス。未設定、または実行できなければnil */
++ (NSString *)userCurlPath;
+
+/* ユーザーが選んだcurlを保存する。nilを渡すと解除して同梱版に戻す */
++ (void)setUserCurlPath:(NSString *)path;
+
+/* pathがアプリ同梱のcurlかどうか */
++ (BOOL)isBundledCurlPath:(NSString *)path;
+
+/* pathのプログラムを`--version`付きで実行し、curlなら1行目
+ * (例: "curl 8.11.1 (powerpc-apple-darwin8) ...")を返す。
+ * curlでない、実行できない、5秒以内に終わらない場合はnil。 */
++ (NSString *)versionLineOfCurlAtPath:(NSString *)path;
 
 - (id)initWithDelegate:(id<CurlTaskRunnerDelegate>)aDelegate;
 
@@ -65,8 +96,10 @@
  * レスポンスがHTMLページではなくファイルダウンロードらしいかどうかを、
  * Content-Disposition: attachment / Content-Typeから判定する。
  * URLの拡張子だけでは/download/kodamaのような拡張子なしのダウンロード
- * ルートを判定できないため、実際のレスポンスヘッダを見て決める。 */
-- (BOOL)responseLooksLikeDownload;
+ * ルートを判定できないため、実際のレスポンスヘッダを見て決める。
+ * Content-Typeを返さないサーバーの場合だけ、URLの拡張子と
+ * データの中身(バイナリかどうか)で判断する。 */
+- (BOOL)responseLooksLikeDownloadForData:(NSData *)data;
 
 /* Content-Dispositionのfilenameから取得したファイル名。無ければnil。 */
 - (NSString *)responseSuggestedFilename;

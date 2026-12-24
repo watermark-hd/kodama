@@ -38,7 +38,8 @@ WebKitを使わず、記事本文を構造化して読みやすく表示する�
   再読み込み ⌘R、URL欄を選択 ⌘L。⌘←/⌘→はURL欄で入力中は通常のカーソル移動になります
 - 日本語/英語のUI切り替え(初回はMacの言語設定に合わせ、選んだ言語は次回も保持)
 - ファイルダウンロード(.dmg/.zip/.pdf等)は実際のレスポンスヘッダから判定し、
-  保存ダイアログで保存
+  保存ダイアログで保存。ダウンロード中は「▼ブックマーク」の帯の右側に進捗バーと
+  「7.3 MB / 12.0 MB」を表示。種類を知らせない古いサーバーでも、拡張子と中身から判定します
 
 ### 動作要件
 
@@ -49,6 +50,9 @@ WebKitを使わず、記事本文を構造化して読みやすく表示する�
 - MacPorts / Tigerbrew で新しい`curl`を導入済みの場合は、同梱版が使えない
   ときのフォールバックとして自動的に利用します(`/opt/local/bin/curl` →
   `/usr/local/bin/curl` の順)。
+- 自分で管理しているcurl(MacPortsで更新しているものなど)を使いたい場合は、
+  アプリケーションメニューの「curl」→「別のcurlを選択…」で指定できます。
+  「内蔵のcurlを使う」でいつでも同梱版に戻せます。
 
 ### ビルド方法
 
@@ -108,7 +112,9 @@ the goal is to stay usable even on a 450MHz G3.
 - Japanese/English UI switch, live at runtime (follows your Mac's language at first launch,
   and your choice is remembered)
 - File downloads (.dmg/.zip/.pdf/etc.) are detected from the actual response
-  headers and saved via a save dialog
+  headers and saved via a save dialog. While downloading, a progress bar and
+  "7.3 MB / 12.0 MB" appear on the right of the bookmarks strip. Old servers
+  that send no Content-Type are handled by checking the file extension and data
 
 ### Requirements
 
@@ -119,6 +125,9 @@ the goal is to stay usable even on a 450MHz G3.
 - If you already have a newer `curl` from MacPorts / Tigerbrew, it is used
   automatically as a fallback when the bundled copy is unavailable
   (`/opt/local/bin/curl`, then `/usr/local/bin/curl`).
+- To use your own `curl` (for example one you keep updated with MacPorts),
+  choose Kodama menu > curl > "Choose Another curl...". "Use Built-in curl"
+  switches back to the bundled copy at any time.
 
 ### Building
 
